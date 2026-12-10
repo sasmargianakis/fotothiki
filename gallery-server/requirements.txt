@@ -1,0 +1,10 @@
+# Direct dependencies
+starlette==1.10.0
+uvicorn==0.55.0
+zipstream-ng==1.9.3
+# What they bring in, pinned so every image build is the same (resolved in python:3.12.16-slim-trixie)
+anyio==4.16.0
+click==8.5.1
+h11==0.16.0
+idna==3.21
+typing_extensions==4.16.0

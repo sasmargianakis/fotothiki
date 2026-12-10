@@ -1,0 +1,235 @@
+# Data and privacy
+
+This page lists what Fotothiki stores, where, and what can leave your computer. It was written from the
+source code of version 2.0.0. If you find a difference, please report it (see [SECURITY.md](../SECURITY.md)
+for anything that affects safety).
+
+In short: the app does not collect usage data, has no telemetry and does not check for updates. It makes
+network connections only when you ask for them: Backup, Sync, Shared galleries, and the one-time model
+download. The only network code in the source is the model download (`core/models.py`) and the gallery
+client (`core/galleryclient.py`); Backup and Sync run the programs `ssh`, `sftp`, `restic` and `unison`.
+
+## Where things are stored
+
+### Your photos and their hidden folders
+
+| What | Where | Notes |
+|---|---|---|
+| Original photos | Your folders | Never modified. See the exceptions below. |
+| Edits, crop, Remove spots, tags, face names | `<photo folder>/.fotothiki/<file name>.json` | One small JSON file per photo, in a hidden folder next to it. Deleting the `.fotothiki` folder removes the edits, tags and face names of those photos. |
+| Sync holding folder | `<library root>/.fotothiki-held/` | Only where you used Sync. Also on a sync drive. |
+| Exports | `<photo folder>/export/<size>/`, or the folder you choose | |
+| Face names | In the same sidecar file, under `"faces"` | They move and sync with the photo. |
+
+**The exceptions to "originals are never modified":**
+
+1. **Delete.** When you delete photos or a folder, the app moves them (and their `.fotothiki` sidecar
+   files) to the system Trash. It does not delete for good. If the Trash cannot take a file, for example
+   on a drive with no trash folder, the move fails and the file stays where it is.
+2. **Sync.** A Sync that you start copies, replaces and deletes files so that the two libraries match. What
+   it deletes or replaces is first moved to the `.fotothiki-held` folder of that library and stays there for
+   30 days (you can set 1 to 365). Files leave the holding folder for good only when their days are over
+   or when you choose *Empty now*. This is the only code in the app that deletes photos.
+3. **Moving and renaming** in the app change a file's folder or name but never its contents.
+
+Everything else the app writes goes to the hidden sidecar folders, the cache, the settings folder or an
+export folder.
+
+### Settings
+
+Settings folder (override with the environment variable `FOTOTHIKI_CONFIG_DIR`):
+
+| Platform | Path |
+|---|---|
+| Linux | `$XDG_CONFIG_HOME/fotothiki`, normally `~/.config/fotothiki` |
+| macOS | `~/Library/Application Support/fotothiki` |
+
+It holds:
+
+| File or folder | Content |
+|---|---|
+| `backup.json` | Backup server address, user name, port, the folders you marked and excluded |
+| `sync.json` | The other computer's address and user name, the library folders, the hold time, when each pair last synced |
+| `galleries.json` | The gallery server address and your default expiry and size |
+| `shared_galleries.json` | The galleries you made: title, link, which photo became which uploaded name |
+| `export_presets.json` | Your export size presets |
+| `import_ledger.json` | What was imported from cards before, so the same card can be imported again safely |
+| `ssh/` | The app's own SSH key (`id_ed25519`, without passphrase), its public key and `known_hosts` (see below) |
+| `secrets.json` | Only if no system keyring is used (see [Credentials](#credentials)) |
+| `fotothiki.conf` (Linux) | Window settings, mapped folders, favourites |
+
+On macOS the window settings, mapped folders and favourites are in a preferences file under
+`~/Library/Preferences` instead.
+
+### Cache
+
+Cache folder (override with `FOTOTHIKI_CACHE_DIR`): Linux `$XDG_CACHE_HOME/fotothiki`, normally
+`~/.cache/fotothiki`; macOS `~/Library/Caches/fotothiki`. Everything here can be recreated, so it is safe
+to delete, with the exceptions noted.
+
+| File or folder | Content |
+|---|---|
+| `thumbs/` | Thumbnails of your photos |
+| `faces.sqlite` | The face index, described below |
+| `tags.sqlite` | Which photos have which tags, read from the sidecars |
+| `duplicates.sqlite` | Fingerprints used by Find duplicates |
+| `folder_sizes.json` | Folder sizes shown in the app |
+| `models/` | The face models, if you ran `--fetch-models`. Deleting them means running it again. |
+| `restic/` | restic's own cache |
+| `other-scan/` | A copy of the other computer's face index, while you take it over |
+
+**The face index (`faces.sqlite`).** For each photo the app has looked at, it stores the photo's path,
+size and date, and for each face it found: the frame around the face, a detection score, the name you gave
+(or refused or hid), and an *embedding*. An embedding is a list of numbers that describes how a face looks,
+so the app can tell whether two faces are probably the same person. The index also keeps one small JPEG of
+one face per named person for the People list. The embeddings are not photos and cannot be turned back
+into one, but they are personal data. They are kept only on this computer, in your cache folder. They are
+not uploaded, not put in the sidecars, not backed up by the app and not included in a Shared gallery. They
+are copied to another computer only if you use the *other computer's scan* feature below. Deleting the cache
+removes them. The names you typed stay in the sidecars.
+
+### Other places
+
+| What | Where |
+|---|---|
+| Unison's state (archives of past syncs) | `~/.fotothiki-sync/unison`. The app never uses `~/.unison`. |
+| The app's SSH key and trusted server keys | `<settings folder>/ssh/`. The app never reads or changes `~/.ssh`. |
+| Passwords and keys | See below. |
+
+## Credentials
+
+| Secret | Name in the store | Used for |
+|---|---|---|
+| Backup repository password | `repository-password` | Opening your restic backup |
+| Gallery upload key, one per server | `gallery-upload-key@https://<server>` | Uploading to that gallery server |
+
+The password of the backup server and the login password of the other computer are typed once to
+install the app's SSH key. They are not saved.
+
+Where the secrets go:
+
+1. **macOS:** the Keychain, under the service name `fotothiki`.
+2. **Linux:** the Secret Service (GNOME Keyring, KDE Wallet and others) through the `secret-tool` program,
+   if it is installed and a keyring is running.
+3. **Otherwise:** a JSON file `secrets.json` in the settings folder. The app creates it so that only your
+   user account can read it (permissions 0600). **It is not encrypted.** It can be read by your user
+   account and by any program that runs as you, and it will be in any backup of your home folder.
+   If you cannot accept that on a shared or unsafe computer, install `secret-tool` and a keyring, or do not
+   use Backup and Shared galleries on it.
+
+If the system store fails (for example no keyring is running), the app falls back to the file. The backup
+dialog says where the backup password is kept ("the macOS Keychain", "the system keyring" or "a private file
+in the settings folder"). The gallery upload key goes to the same place.
+
+Passwords are not put on command lines. They go to the helper programs through their input or environment.
+
+## What leaves the computer, and when
+
+Nothing leaves by default. There is no telemetry and no update check.
+
+| Action | What is sent | To whom |
+|---|---|---|
+| `fotothiki --fetch-models`, or the installer or build scripts that call it | Two downloads of model files, from a fixed address on `github.com`. Each file is checked against a SHA-256 value built into the app. | GitHub |
+| Shared galleries | See below. | Your gallery server |
+| Backup | See below. | Your SFTP server |
+| Sync | See below. | Your other computer |
+| Take over the other computer's scan | See below. | Your other computer |
+
+### Shared galleries
+
+When you share photos, the app renders each one with your edits and crop applied, and uploads three JPEG
+files per photo to the gallery server you entered:
+
+| File | Long edge | Quality |
+|---|---|---|
+| Download | 3840 px, or the full size if you chose Full size | 90 |
+| View | 2048 px | 85 |
+| Thumbnail | 640 px | 80 |
+
+Smaller photos are not enlarged. Each JPEG carries an sRGB colour profile and the date the photo was taken
+(so phones sort the pictures). **No other metadata is kept**: no GPS position, no camera or lens data, no
+tags, no face names. The server also receives the gallery title, its date range, its expiry date and the
+photo names (derived from the original file names without the extension), and your upload key.
+
+The app accepts only `https://` addresses (plain `http://` only for `localhost` and `127.0.0.1`, for
+testing). It does not follow a redirect to another address, so the key never goes anywhere else.
+
+**Anyone who has the link to a gallery can view and download its photos.** There are no passwords for
+viewers. The link contains a long random part that cannot be guessed, but anyone you send it to can pass
+it on. Send links only to the people who should see the photos and use a short expiry. Each gallery is
+deleted by the server after the expiry date, and you can delete it earlier from the Shared galleries page.
+You are responsible for the server, its HTTPS certificate and its storage. See
+[gallery-server/README.md](../gallery-server/README.md).
+
+### Export
+
+Exported JPEG and WebP files carry an sRGB colour profile and **no EXIF**: no GPS, no camera data. If you
+switch on *Write tags as keywords*, your tags for each photo are written into the file as XMP keywords
+(`dc:subject`), and nothing else is added. This is off by default. Anyone who receives the file can read
+those keywords.
+
+### Backup
+
+Backup is made by restic. restic encrypts and splits the data **on this computer** before anything is
+uploaded, so the server sees only encrypted blocks. The server also sees how much you store and when.
+
+- It backs up the folders you mark with *Include in backup*, with their contents. This includes the hidden
+  `.fotothiki` folders inside them, so your edits, tags and face names are in the backup too. You can
+  exclude subfolders.
+- It always leaves out `.DS_Store` files and the `.fotothiki-held` holding folder.
+- Snapshots are tagged `fotothiki` and `run-<id>`, and carry this computer's short host name.
+- **The backup password cannot be recovered.** If you lose it, nobody can read the backup, including the
+  author of this software. Keep a copy somewhere safe.
+- Forgetting the backup in the app removes only the settings and password on this computer. It does not
+  delete anything on the server.
+
+### Sync
+
+Sync copies files between your own computers or a drive, over SSH, using Unison. The files travel
+encrypted by SSH. Face names, tags and edits go with the photos because they are in the sidecar files in
+the same folders. Face embeddings do not (they are in the cache, not the library).
+
+Sync does not send anything to a third party. Both ends are computers you control. Unison's own state is
+kept in `~/.fotothiki-sync` on each computer.
+
+### The other computer's scan
+
+If the other computer (the one you set up for Sync) has already looked at the photos for faces, People
+offers to take over its scan so this computer does not have to start again. If you accept, the app:
+
+1. asks the other computer over SSH for the location of its cache folder and its `faces.sqlite`
+   (checking `~/.cache/fotothiki` or `~/Library/Caches/fotothiki`, and the old LR Light locations);
+2. copies that file to `other-scan/` in this computer's cache folder, and checks it;
+3. compares its photos with the files here, and copies the face records of the photos that are the same
+   files into this computer's own index. This includes the embeddings.
+4. Names are not copied; they are read from the sidecars here.
+
+It writes nothing on the other computer and nothing into your library. It refuses if the other computer
+runs a different version of Fotothiki, or if it is busy scanning.
+
+### SSH and the first connection
+
+Backup and Sync talk to a server or computer through the app's own SSH key and its own `known_hosts` file
+in the settings folder. The app never reads or changes `~/.ssh`.
+
+The first time you connect to a server, the app does **not** send your password. It fetches the server's
+ED25519 key, shows you its fingerprint ("Is this your server?" or "Is this your other computer?") and
+asks you to compare it with the fingerprint your provider shows or with the one on the other computer
+(`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`). Only after you confirm does it save the key and use
+your password, once, to install the app's public key into `.ssh/authorized_keys` on that server. From then
+on every connection checks that key (`StrictHostKeyChecking=yes`). If the key changes later, the app stops
+and sends nothing, and shows the saved and the new fingerprints. Stop there unless you know the server was
+reinstalled.
+
+The app's key has no passphrase, so anyone who can read your settings folder can use it to log in to the
+servers it was installed on. Remove the key from the server's `authorized_keys` if you stop using it.
+
+## Removing your data
+
+- Edits, tags and face names: delete the `.fotothiki` folders.
+- Cache: delete the cache folder.
+- Settings, SSH key, saved server keys: delete the settings folder.
+- Saved passwords: see [Uninstalling](install.md#uninstalling).
+- Face index: delete `faces.sqlite` in the cache folder.
+- Shared galleries: delete them from the Shared galleries page, or let them expire.
+- Backups: delete the repository folder on the server (`fotothiki-backup`).

@@ -1,0 +1,154 @@
+# Releasing Fotothiki
+
+The repository is `https://github.com/sasmargianakis/fotothiki`. Steps marked **[owner]** need the owner's own credentials and are never done by a script
+or by CI in this repository.
+
+## 1. Prepare
+
+1. Work on a clean checkout of the commit to release: `git status` shows nothing.
+2. Set the version in `src/fotothiki/__init__.py` (the single source: the wheel, both build scripts and the
+   PyInstaller spec read it). Update `CHANGELOG.md`.
+3. Run the tests: `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` (the face-model tests are
+   skipped unless the models are present: run `.venv/bin/python scripts/fetch_models.py` first to include them).
+4. Commit, tag: `git tag -s v<version>` (or `-a`), push the tag **[owner]**.
+
+## 2. Build everything
+
+Artifacts and their names:
+
+| Artifact | Built by | Where |
+|---|---|---|
+| `fotothiki-<version>-py3-none-any.whl`, `fotothiki-<version>.tar.gz` | `python -m build` | any machine |
+| `Fotothiki-<version>-x86_64.AppImage` | `packaging/linux/build_appimage.sh` | Linux x86_64, old glibc (below) |
+| `Fotothiki-<version>-macOS-arm64.zip` (contains `Fotothiki.app`) | `packaging/macos/build_app.sh` | a Mac with Apple Silicon |
+| `SHA256SUMS` | each build script adds only its own lines | next to the artifacts |
+
+Python packages in the app bundles are pinned in `packaging/constraints.txt` (both scripts install with
+`-c packaging/constraints.txt`). Change them on purpose, together with a test run.
+
+### Wheel and sdist
+
+```
+python3 -m venv /tmp/rel && /tmp/rel/bin/pip install build twine
+/tmp/rel/bin/python -m build            # dist/fotothiki-<version>*.whl and .tar.gz
+/tmp/rel/bin/twine check dist/fotothiki-<version>*
+(cd dist && sha256sum fotothiki-<version>* >> SHA256SUMS)
+```
+
+The wheel carries the code, the icons and `export_presets.json`. It does **not** carry the face models
+(38 MB): people who install from PyPI run `fotothiki --fetch-models` once (downloads into their cache
+folder, SHA-256 checked, pinned in `src/fotothiki/core/models.py`). The sdist is an allow-list
+(`MANIFEST.in`): no mockups, notes, docs, gallery-server or build output. Check:
+`tar tzf dist/fotothiki-<version>.tar.gz | less`.
+
+### AppImage (Linux x86_64)
+
+An AppImage runs on the glibc it was built against and newer, so **build on the oldest system you want to
+support, never on the newest.** The owner's PC runs Debian 13 ("trixie", glibc 2.41); an AppImage built there
+would refuse to start on Debian 12, Ubuntu 22.04/24.04 and most other current distributions. So do not
+release the AppImage from that PC. Build on Ubuntu 22.04 (glibc 2.35: the CI job does exactly this) or in
+a Debian 12 container (glibc 2.36). Needs Python 3.13+, `binutils`, `file`, `curl` and the Qt runtime
+libraries listed in `.github/workflows/ci.yml`.
+
+```
+packaging/linux/build_appimage.sh       # dist/Fotothiki-<version>-x86_64.AppImage + dist/SHA256SUMS line
+```
+
+The script downloads `appimagetool` 1.9.1 and the type2 runtime 20251108 at pinned tags, checks their SHA-256
+and refuses to run them otherwise. To update them, download the new files, compute the hashes yourself and
+change the tag and hashes in the script together. Test the result on a second, newer machine (the Debian PC),
+and start it once with `--appimage-extract-and-run` if FUSE 2 is missing there.
+
+### macOS app (Apple Silicon)
+
+```
+packaging/macos/build_app.sh            # dist/Fotothiki.app, dist/Fotothiki-<version>-macOS-arm64.zip, SHA256SUMS line
+```
+
+The result is ad-hoc signed only. The minimum macOS version is taken from the Python that builds it (a
+Homebrew Python is built for one macOS version and will not load on an older one), so build on the oldest
+macOS you want to support. Without the steps below, users must open the app once and then use
+System Settings > Privacy & Security > Open Anyway (or `xattr -dr com.apple.quarantine Fotothiki.app`).
+
+## 3. Sign and notarize the macOS app **[owner]**
+
+Needs an Apple Developer Program membership (paid), a "Developer ID Application" certificate in the login
+keychain, and an app-specific password (or an App Store Connect API key) for notarytool. Nothing here is
+done by the repository.
+
+```
+# once: store the notarization credentials in the keychain
+xcrun notarytool store-credentials "fotothiki-notary" \
+    --apple-id "APPLE_ID_EMAIL" --team-id "TEAMID" --password "APP_SPECIFIC_PASSWORD"
+
+APP="dist/Fotothiki.app"
+IDENTITY="Developer ID Application: NAME (TEAMID)"
+
+# sign every Mach-O inside first, then the bundle, with the hardened runtime
+find "$APP" -type f \( -name "*.dylib" -o -name "*.so" -o -perm +111 \) -print0 |
+    xargs -0 -n1 codesign --force --timestamp --options runtime --sign "$IDENTITY"
+codesign --force --timestamp --options runtime --sign "$IDENTITY" "$APP"
+codesign --verify --deep --strict --verbose=2 "$APP"
+
+# notarize a zip, wait for the verdict, staple the ticket to the app
+ditto -c -k --keepParent "$APP" dist/notarize.zip
+xcrun notarytool submit dist/notarize.zip --keychain-profile "fotothiki-notary" --wait
+xcrun stapler staple "$APP"
+spctl --assess --type execute --verbose "$APP"      # expect: accepted, source=Notarized Developer ID
+
+# the file users download, replacing the unsigned zip, and its checksum
+rm dist/notarize.zip "dist/Fotothiki-<version>-macOS-arm64.zip"
+ditto -c -k --keepParent "$APP" "dist/Fotothiki-<version>-macOS-arm64.zip"
+(cd dist && grep -v macOS-arm64 SHA256SUMS > S.tmp; shasum -a 256 "Fotothiki-<version>-macOS-arm64.zip" >> S.tmp; mv S.tmp SHA256SUMS)
+```
+
+A PyInstaller bundle may need entitlements for the hardened runtime
+(`com.apple.security.cs.allow-unsigned-executable-memory` and `com.apple.security.cs.disable-library-validation`);
+if the signed app fails to start, add `--entitlements entitlements.plist` to the `codesign` calls and look at
+`log show --last 2m --predicate 'process == "fotothiki"'`. Check the signed app launches before uploading.
+
+## 4. Publish **[owner]**
+
+Verify the downloaded files against `SHA256SUMS` first, on a different machine if possible.
+
+GitHub release (the repository at `https://github.com/sasmargianakis/fotothiki`):
+
+```
+git push origin main v<version>
+gh release create v<version> --repo sasmargianakis/fotothiki --title "Fotothiki <version>" --notes-file NOTES.md \
+    dist/Fotothiki-<version>-x86_64.AppImage dist/Fotothiki-<version>-macOS-arm64.zip \
+    dist/fotothiki-<version>-py3-none-any.whl dist/fotothiki-<version>.tar.gz dist/SHA256SUMS
+```
+
+PyPI (the wheel and sdist only; needs the owner's PyPI account and an API token, preferably a
+project-scoped one; try TestPyPI first):
+
+```
+/tmp/rel/bin/twine upload --repository testpypi dist/fotothiki-<version>*     # then check a fresh install
+/tmp/rel/bin/twine upload dist/fotothiki-<version>*                           # username __token__
+```
+
+PyPI never allows replacing a version: a mistake means a new version number.
+
+## 5. After
+
+- On a clean machine: `pipx install fotothiki`, `fotothiki --version`, `fotothiki --fetch-models`.
+- Install the AppImage on the Debian PC and the app on the Mac from the downloaded files and open a
+  small test folder.
+- Record the release in `CHANGELOG.md`.
+
+## What CI does and does not do
+
+`.github/workflows/ci.yml` runs the tests, builds the wheel, the AppImage and the macOS app and keeps them
+as workflow artifacts. It has no secrets, never signs, never publishes and never uploads to a release.
+
+## Building the Linux AppImage by hand
+
+`packaging/linux/build_in_container.sh` builds the AppImage in an Ubuntu 22.04 container with Docker, the same
+base the CI job uses, and writes the list of bundled system libraries and their copyright files to
+`dist/linux-system/`. If that list changes, update `licenses/linux-system/` from it.
+
+## Source archives for the LGPL parts
+
+Attach `qt-everywhere-src-<version>.tar.xz`, `pyside-setup-everywhere-src-<version>.tar.xz` and
+`LibRaw-<version>.tar.gz` (the versions in `THIRD-PARTY-NOTICES.md`) to every release, next to the app bundles.

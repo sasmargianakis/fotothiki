@@ -1,0 +1,11 @@
+# What goes into the source distribution (the wheel is described by pyproject.toml).
+# An allow-list: anything not named here (mockups, PHASES.md, CLAUDE.md, docs, gallery-server, dist, the
+# face models) stays out.
+include README.md LICENSE* pyproject.toml
+recursive-include src/fotothiki *.py *.json *.png
+recursive-include tests *.py
+include packaging/entry.py packaging/fotothiki.spec packaging/icon.svg packaging/constraints.txt packaging/RELEASING.md
+recursive-include packaging/linux *.sh
+recursive-include packaging/macos *.sh
+include scripts/fetch_models.py
+prune src/fotothiki/data/models

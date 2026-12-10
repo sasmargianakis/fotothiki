@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "presets": [
+    {
+      "id": "facebook-feed",
+      "group": "Facebook",
+      "name": "Feed photo",
+      "mode": "long_edge",
+      "long_edge": 2048
+    },
+    {
+      "id": "facebook-story",
+      "group": "Facebook",
+      "name": "Story",
+      "mode": "exact",
+      "width": 1080,
+      "height": 1920
+    },
+    {
+      "id": "instagram-square",
+      "group": "Instagram",
+      "name": "Square",
+      "mode": "exact",
+      "width": 1080,
+      "height": 1080
+    },
+    {
+      "id": "instagram-portrait",
+      "group": "Instagram",
+      "name": "Portrait",
+      "mode": "exact",
+      "width": 1080,
+      "height": 1350
+    },
+    {
+      "id": "instagram-landscape",
+      "group": "Instagram",
+      "name": "Landscape",
+      "mode": "exact",
+      "width": 1080,
+      "height": 566
+    },
+    {
+      "id": "instagram-story",
+      "group": "Instagram",
+      "name": "Story or reel",
+      "mode": "exact",
+      "width": 1080,
+      "height": 1920
+    },
+    {
+      "id": "tiktok-vertical",
+      "group": "TikTok",
+      "name": "Vertical",
+      "mode": "exact",
+      "width": 1080,
+      "height": 1920
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+# Exact versions used for the release bundles (AppImage, macOS .app). The build scripts install with
+#   pip install -c packaging/constraints.txt ...
+# so the same source gives the same binaries. Taken from the environment the app was last tested in
+# (Python 3.14). Update them on purpose, together with a test run, never by accident.
+# Constraints only limit versions; they do not install anything by themselves.
+
+# the app
+PySide6-Essentials==6.12.1
+shiboken6==6.12.1
+QtAwesome==1.4.2
+QtPy==2.4.3
+numpy==2.5.5
+Pillow==13.0.0
+rawpy==0.28.0
+
+# face models runtime
+onnxruntime==1.32.0
+flatbuffers==25.12.19
+protobuf==7.36.2
+packaging==26.4
+
+# bundling
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.10
+altgraph==0.17.5
+macholib==1.16.4
+setuptools==84.2.1
