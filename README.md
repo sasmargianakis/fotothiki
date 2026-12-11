@@ -1,4 +1,6 @@
-# Fotothiki
+<p align="center"><img src="src/fotothiki/data/icon-256.png" width="128" height="128" alt="Fotothiki icon"></p>
+
+<h1 align="center">Fotothiki</h1>
 
 Fotothiki (Greek Φωτοθήκη, "photo library") is a Lightroom alternative for Linux and macOS. It gives you
 the tools most photographers use every day in one app: browse and organise, develop RAW and JPEG, crop and
@@ -138,13 +140,6 @@ Set each one up once from the left rail. Details are in
 - **Shared galleries** upload JPEG renders to a small web server that you host. Anyone with the link can
   view and download the photos until the gallery expires. The server and its set-up are described in
   [gallery-server/README.md](gallery-server/README.md).
-
-## Upgrading from LR Light
-
-Fotothiki was called LR Light in its private 1.x versions. The first start of 2.0 converts your settings,
-caches, saved passwords and hidden folders to the new names, and keeps everything it does not need to
-change. Read [docs/upgrading-from-lr-light.md](docs/upgrading-from-lr-light.md) before you start 2.0 if
-you use Sync with more than one computer.
 
 ## Build from source and run the tests
 

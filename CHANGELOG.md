@@ -1,24 +1,14 @@
 # Changelog
 
-Versions 1.x were private and are not listed here.
-
 ## 2.0.0 (unreleased)
 
 First public release.
 
-### Name and licence
+### Licence and documentation
 
-- Renamed from LR Light to **Fotothiki**: the package, the command (`fotothiki`; `lrlight` still works),
-  the hidden folders (`.fotothiki`, `.fotothiki-held`), the settings and cache folders, and the saved
-  password entries.
-- An existing installation is converted automatically and nothing is deleted or overwritten. Settings, cache,
-  Qt settings, saved passwords, each photo folder's `.lrlight`, the library's `.lrlight-held` and Unison's
-  `~/.lrlight-sync` are all handled. An existing backup keeps its repository folder (`lrlight-backup`) and its
-  old snapshot tag. `FOTOTHIKI_NO_MIGRATE=1` turns the conversion off. **Update every computer that shares a
-  library before the next Sync.** See [docs/upgrading-from-lr-light.md](docs/upgrading-from-lr-light.md).
 - Released under the GNU General Public License, version 3 or later. Third-party notices are in
   `THIRD-PARTY-NOTICES.md` and `licenses/`.
-- New documentation: install, data and privacy, upgrading, backup and sync, contributing and security.
+- New documentation: install, data and privacy, backup and sync, contributing and security.
 
 ### Safety fixes
 

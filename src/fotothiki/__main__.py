@@ -41,7 +41,7 @@ def main() -> int:
 
         return models.main()
 
-    # Settings and cache an earlier version made under its old name (LR Light) are moved to the new names
+    # Settings and cache an earlier version made under its old name are moved to the new names
     # now, before anything creates the new folders or reads either of them.
     paths.config_dir()
     paths.cache_dir()

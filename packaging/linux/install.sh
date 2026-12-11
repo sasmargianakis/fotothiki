@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Install Fotothiki for the current user on Linux, straight from this checkout.
 # Nothing is written outside ~/.local. Run again to update; run with --uninstall to remove.
-# An earlier "LR Light" install (the lrlight command, menu entry and icon) is replaced by this one, so the
-# menu shows one app. Photos, edits (.lrlight and .fotothiki folders), settings and libraries are never touched.
+# Photos, edits (.fotothiki folders), settings and libraries are never touched.
 # With --dev the installed app runs the code in this checkout (an editable install), so changes
 # take effect the next time the app starts. Run it again only when dependencies change.
 set -euo pipefail
@@ -25,40 +24,10 @@ DESKTOP="$PREFIX/applications/fotothiki.desktop"
 ICONS="$PREFIX/icons/hicolor"
 ICON_SIZES="16 24 32 48 64 128 256 512"
 
-# The earlier "LR Light" install. Only what is recognisably that app's own is removed or replaced.
-OLD_APP_DIR="$PREFIX/lrlight"
-OLD_DESKTOP="$PREFIX/applications/lrlight.desktop"
-
-old_launcher_is_ours() {   # the old command: that app's launcher script, or a link to an LR Light AppImage
-    local f="$BIN_DIR/lrlight" target
-    if [[ -L "$f" ]]; then
-        target="$(readlink "$f")"
-        [[ "$target" == "$BIN_DIR/fotothiki" || "$(basename "$target")" == *[Ll][Rr]*[Ll]ight*.AppImage ]]
-    elif [[ -f "$f" ]]; then
-        grep -q -F -e '/venv/bin/python" -m lrlight' "$f"
-    else
-        return 1
-    fi
-}
-
-remove_old_entries() {   # menu entry and icon of the old install, and its program folder (never user data)
-    if [[ -f "$OLD_DESKTOP" ]] && grep -q -E '^(Name=LR Light|Exec=.*lrlight)' "$OLD_DESKTOP"; then
-        rm -f "$OLD_DESKTOP"
-        for n in $ICON_SIZES; do rm -f "$ICONS/${n}x${n}/apps/lrlight.png"; done
-    fi
-    # the old program is a venv; it goes only when its launcher was ours (or is already gone)
-    if [[ -d "$OLD_APP_DIR/venv" ]] && { old_launcher_is_ours || [[ ! -e "$BIN_DIR/lrlight" && ! -L "$BIN_DIR/lrlight" ]]; }; then
-        rm -rf "$OLD_APP_DIR/venv"
-        rmdir "$OLD_APP_DIR" 2>/dev/null || true
-    fi
-}
-
 if (( UNINSTALL )); then
     rm -rf "$APP_DIR" "$BIN_DIR/fotothiki" "$DESKTOP"
     for n in $ICON_SIZES; do rm -f "$ICONS/${n}x${n}/apps/fotothiki.png"; done
-    remove_old_entries
-    if old_launcher_is_ours; then rm -f "$BIN_DIR/lrlight"; fi
-    echo "Fotothiki removed. Your photos, edits (.fotothiki and .lrlight folders) and settings were left alone."
+    echo "Fotothiki removed. Your photos, edits (.fotothiki folders) and settings were left alone."
     exit 0
 fi
 
@@ -90,14 +59,6 @@ chmod +x "$BIN_DIR/fotothiki"
 "$APP_DIR/venv/bin/python" -m fotothiki --fetch-models \
     || echo "  Note: the face models could not be downloaded. Run  $BIN_DIR/fotothiki --fetch-models  later to use People." >&2
 
-# An earlier "LR Light" install: the old command now starts Fotothiki, the old menu entry and icon go.
-# remove_old_entries runs after the old launcher is dealt with, because it looks at it.
-if old_launcher_is_ours; then
-    ln -sf "$BIN_DIR/fotothiki" "$BIN_DIR/lrlight"
-elif [[ -e "$BIN_DIR/lrlight" || -L "$BIN_DIR/lrlight" ]]; then
-    echo "  Note: $BIN_DIR/lrlight is not the old LR Light launcher, so it was left alone." >&2
-fi
-
 # Every size, so menus and panels get a sharp icon. KDE Plasma keeps its own icon cache: drop it so the
 # new icon shows without logging out (it is rebuilt on its own).
 for n in $ICON_SIZES; do
@@ -110,8 +71,6 @@ rm -f "${XDG_CACHE_HOME:-$HOME/.cache}/icon-cache.kcache"
 for tool in kbuildsycoca6 kbuildsycoca5; do
     if command -v "$tool" >/dev/null; then "$tool" >/dev/null 2>&1 || true; break; fi
 done
-
-remove_old_entries
 
 cat > "$DESKTOP" <<EOF
 [Desktop Entry]

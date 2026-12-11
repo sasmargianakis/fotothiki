@@ -198,7 +198,7 @@ If the other computer (the one you set up for Sync) has already looked at the ph
 offers to take over its scan so this computer does not have to start again. If you accept, the app:
 
 1. asks the other computer over SSH for the location of its cache folder and its `faces.sqlite`
-   (checking `~/.cache/fotothiki` or `~/Library/Caches/fotothiki`, and the old LR Light locations);
+   (checking `~/.cache/fotothiki` or `~/Library/Caches/fotothiki`);
 2. copies that file to `other-scan/` in this computer's cache folder, and checks it;
 3. compares its photos with the files here, and copies the face records of the photos that are the same
    files into this computer's own index. This includes the embeddings.

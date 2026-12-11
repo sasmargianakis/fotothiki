@@ -51,7 +51,7 @@ python3 -m venv ~/fotothiki-venv
 ~/fotothiki-venv/bin/fotothiki
 ```
 
-The command is `fotothiki`. The old command `lrlight` is installed as well and starts the same program.
+The command is `fotothiki`.
 
 **System libraries.** Qt needs some libraries that a minimal system may not have. On a desktop system they
 are usually there already. The test setup of this project installs the following on a minimal Ubuntu
@@ -102,9 +102,6 @@ What it does:
 3. Writes a small launcher script `~/.local/bin/fotothiki`.
 4. Runs `fotothiki --fetch-models` to download the face models. If that fails, it prints a note and goes on.
 5. Copies the icons to `~/.local/share/icons/hicolor/` and writes `~/.local/share/applications/fotothiki.desktop`.
-6. If it finds an older LR Light install made by the same installer, it replaces the old menu entry, icon
-   and program folder, and points the old `lrlight` command at the new launcher. It leaves your photos,
-   edits and settings alone.
 
 Nothing is written outside `~/.local`, except that it deletes KDE's icon cache file `icon-cache.kcache`
 in your cache folder so the new icon shows. `./packaging/linux/install.sh --dev` installs in editable mode, so the menu entry runs the code in the

@@ -121,7 +121,6 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install dist/*.whl
           cd "$RUNNER_TEMP"
           "$RUNNER_TEMP/venv/bin/fotothiki" --version
-          "$RUNNER_TEMP/venv/bin/lrlight" --version
           mkdir -p "$RUNNER_TEMP/smoke"
           env FOTOTHIKI_CONFIG_DIR="$RUNNER_TEMP/smoke/config" FOTOTHIKI_CACHE_DIR="$RUNNER_TEMP/smoke/cache" \
               FOTOTHIKI_SYNC_STATE="$RUNNER_TEMP/smoke/sync" FOTOTHIKI_SETTINGS_FILE="$RUNNER_TEMP/smoke/settings.ini" \
