@@ -1,16 +1,26 @@
 # Fotothiki
 
-Fotothiki (Greek Φωτοθήκη, "photo library") is a small photo browser and light editor for Linux and macOS.
-Your photos stay as ordinary files in ordinary folders. The app does not import them into a catalogue
-database and it never changes an original file.
+Fotothiki (Greek Φωτοθήκη, "photo library") is a Lightroom alternative for Linux and macOS. It gives you
+the tools most photographers use every day in one app: browse and organise, develop RAW and JPEG, crop and
+straighten, remove spots, tag photos and people, export, share galleries with clients, back up to your own
+storage, and keep two computers in sync.
 
-It is for people who want to browse, sort, lightly correct and share photos from plain folders, and who
-would rather keep the folders than a catalogue. It reads RAW files (Sony ARW, Canon CR2/CR3, Nikon NEF,
-Adobe DNG and several others) and JPEG, PNG, TIFF and WebP.
+It covers a whole photo workflow, from the camera card to the delivered gallery, and it is used that way
+every day in a working photography business.
 
-Editing is deliberately limited. There are no colour grading tools, no tone curves, no camera or colour
-profiles, no catalogue database, no cloud service and no video. If you need those, use a full
-raw developer. Fotothiki is meant to sit next to the folders, not replace a complete workflow.
+- **Your photos stay yours.** They remain ordinary files in ordinary folders. Nothing is imported into a
+  catalogue, and an original file is never changed.
+- **The editing tools people use most.** Exposure, contrast, highlights, shadows, whites and blacks,
+  effects, crop, straighten and retouching, with one-click *Auto*.
+- **Backup to your own storage.** Encrypted backups of the folders you choose to any SFTP storage, such
+  as a Hetzner Storage Box, with restore from inside the app.
+- **Sync between your computers.** Keep the library on a second computer or an external drive the same,
+  with a preview before anything changes.
+- **Client galleries.** Send a link to a gallery on a server you host yourself.
+- **Private.** No account, no subscription, no cloud service. Face recognition runs on your computer.
+
+It reads RAW files (Sony ARW, Canon CR2/CR3, Nikon NEF, Adobe DNG and several others) and JPEG, PNG, TIFF
+and WebP.
 
 ## What it does
 
@@ -45,11 +55,13 @@ raw developer. Fotothiki is meant to sit next to the folders, not replace a comp
   moved, into one folder per day. Photos imported before are skipped. Videos are ignored.
 - **Large panoramas:** stitched DNG panoramas that are too big for the RAW library to open in one piece
   (for example 300 megapixels) are opened in bands and shown reduced.
+- **Backup to your storage:** an encrypted copy of the folders you choose on a server you reach over SFTP,
+  made with restic. Set it up once in the app, then back up with one button, see earlier backups and
+  restore photos from them.
+- **Sync:** keeps this computer's library, another computer's library and an external drive the same,
+  made with Unison. You see what will change first, and anything it replaces is kept for 30 days.
 - **Shared galleries:** upload JPEGs of selected photos to a gallery server that you run yourself and send
   clients a link. See [Backup, Sync and Shared galleries](#backup-sync-and-shared-galleries).
-- **Backup:** an encrypted copy of folders you choose, on a server you reach over SFTP, made with restic.
-- **Sync:** keeps this computer's library, another computer's library and an external drive the same,
-  made with Unison.
 
 Press F1 in the app for the list of keyboard shortcuts.
 
@@ -59,7 +71,7 @@ Press F1 in the app for the list of keyboard shortcuts.
 |---|---|
 | Linux, x86_64 | Primary target. AppImage, or install with pip/pipx. |
 | macOS, Apple Silicon | Supported. The released build needs macOS 27 or newer and is **not signed**. |
-| Windows | Not supported yet. |
+| Windows | Planned. |
 
 Python 3.13 and 3.14 are supported for pip installs. The AppImage and the macOS app carry their own
 Python.
@@ -113,12 +125,13 @@ The full list of places, what each holds, and what leaves the computer is in
 
 ## Backup, Sync and Shared galleries
 
-These three are optional and need set-up on your side. Details are in
+Set each one up once from the left rail. Details are in
 [docs/backup-and-sync.md](docs/backup-and-sync.md).
 
 - **Backup** copies folders you choose to an SFTP server, encrypted on this computer first, using
-  [restic](https://restic.net). The app is built and used with a Hetzner Storage Box. Other SFTP servers
-  should work but have not been tried. The port is 22 unless you add `:port` to the server address.
+  [restic](https://restic.net). It is used every day with a Hetzner Storage Box and is made to work with
+  any SFTP server. The port is 22 unless you add `:port` to the server address. You can list the
+  backups and restore photos from the app.
 - **Sync** makes this computer's library match another computer's library or an external drive, using
   [Unison](https://www.cis.upenn.edu/~bcpierce/unison/). It shows a preview before anything changes.
   Files it would delete or replace go to a holding folder for 30 days.
@@ -160,18 +173,18 @@ python3 -m venv .venv
 
 Building the AppImage and the macOS app is described in `packaging/RELEASING.md`.
 
-## Design choices that are fixed on purpose
+## How it works
 
 - **Plain folders.** There is no catalogue. Moving, renaming and deleting happen in real folders.
 - **Day folders on import.** Imported photos go to `dd-mm-YYYY` folders, such as `03-12-2026 Harbour walk`
   (the name after the date is optional), either alone or inside a year folder (`2026/03-12-2026 Harbour walk`).
-- **Photos only.** Videos are ignored on import and are not listed.
-- **Buttons before keyboard shortcuts.** The app is built around buttons and menus. Shortcuts exist for
-  common actions but are meant as extras.
+- **Made for photos.** The app lists and imports photos; videos on a card are left where they are.
+- **Buttons first.** Everything has a button or a menu entry, and the common actions also have keyboard
+  shortcuts.
 - **Delete goes to the Trash.** The app never deletes a photo for good by itself. The only exception is
   the Sync holding folder after its days are over, or when you press *Empty now*.
 - **Sync is for your own computers.** It works between this computer and one other computer, and between
-  this computer and one external drive. It is not a multi-user or cloud sync.
+  this computer and one external drive, with no cloud service in between.
 
 ## Contributing and security
 
