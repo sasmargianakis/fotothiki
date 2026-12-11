@@ -1,11 +1,13 @@
-<p align="center"><img src="src/fotothiki/data/icon-256.png" width="128" height="128" alt="Fotothiki icon"></p>
+<img src="src/fotothiki/data/icon-256.png" width="120" height="120" align="left" alt="Fotothiki icon">
 
-<h1 align="center">Fotothiki</h1>
+# Fotothiki
 
 Fotothiki (Greek Φωτοθήκη, "photo library") is a Lightroom alternative for Linux and macOS. It gives you
 the tools most photographers use every day in one app: browse and organise, develop RAW and JPEG, crop and
 straighten, remove spots, tag photos and people, export, share galleries with clients, back up to your own
 storage, and keep two computers in sync.
+
+<br clear="left">
 
 It covers a whole photo workflow, from the camera card to the delivered gallery, and it is used that way
 every day in a working photography business.
