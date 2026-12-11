@@ -1,7 +1,7 @@
 # Releasing Fotothiki
 
-The repository is `https://github.com/sasmargianakis/fotothiki`. Steps marked **[owner]** need the owner's own credentials and are never done by a script
-or by CI in this repository.
+The repository is `https://github.com/sasmargianakis/fotothiki`. Steps marked **[owner]** need the owner's own credentials and are never done by a script in this repository.
+There is no hosted CI: run the tests on your own Mac and Linux machines before a release.
 
 ## 1. Prepare
 
@@ -46,9 +46,8 @@ folder, SHA-256 checked, pinned in `src/fotothiki/core/models.py`). The sdist is
 An AppImage runs on the glibc it was built against and newer, so **build on the oldest system you want to
 support, never on the newest.** The owner's PC runs Debian 13 ("trixie", glibc 2.41); an AppImage built there
 would refuse to start on Debian 12, Ubuntu 22.04/24.04 and most other current distributions. So do not
-release the AppImage from that PC. Build on Ubuntu 22.04 (glibc 2.35: the CI job does exactly this) or in
-a Debian 12 container (glibc 2.36). Needs Python 3.13+, `binutils`, `file`, `curl` and the Qt runtime
-libraries listed in `.github/workflows/ci.yml`.
+release an AppImage built directly on that PC. Build in an Ubuntu 22.04 container (glibc 2.35) with
+`packaging/linux/build_in_container.sh`, which installs everything it needs; that works on the PC too.
 
 ```
 packaging/linux/build_appimage.sh       # dist/Fotothiki-<version>-x86_64.AppImage + dist/SHA256SUMS line
@@ -137,15 +136,9 @@ PyPI never allows replacing a version: a mistake means a new version number.
   small test folder.
 - Record the release in `CHANGELOG.md`.
 
-## What CI does and does not do
-
-`.github/workflows/ci.yml` runs the tests, builds the wheel, the AppImage and the macOS app and keeps them
-as workflow artifacts. It has no secrets, never signs, never publishes and never uploads to a release.
-
 ## Building the Linux AppImage by hand
 
-`packaging/linux/build_in_container.sh` builds the AppImage in an Ubuntu 22.04 container with Docker, the same
-base the CI job uses, and writes the list of bundled system libraries and their copyright files to
+`packaging/linux/build_in_container.sh` builds the AppImage in an Ubuntu 22.04 container with Docker and writes the list of bundled system libraries and their copyright files to
 `dist/linux-system/`. If that list changes, update `licenses/linux-system/` from it.
 
 ## Source archives for the LGPL parts

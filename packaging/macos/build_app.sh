@@ -3,7 +3,7 @@
 # in SHA256SUMS. Needs a Python environment: the project's .venv (see README), or any venv named in
 # FOTOTHIKI_BUILD_VENV (created for you if it does not exist, from FOTOTHIKI_BUILD_PYTHON or python3).
 # Packages are installed at the exact versions in packaging/constraints.txt. Output goes to dist/, or to
-# FOTOTHIKI_DIST / FOTOTHIKI_WORK when those are set (the CI job and test builds use that).
+# FOTOTHIKI_DIST / FOTOTHIKI_WORK when those are set (test builds use that).
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
