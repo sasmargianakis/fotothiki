@@ -24,6 +24,16 @@ every day in a working photography business.
 It reads RAW files (Sony ARW, Canon CR2/CR3, Nikon NEF, Adobe DNG and several others) and JPEG, PNG, TIFF
 and WebP.
 
+## Screenshots
+
+![Browsing a folder of photos](docs/images/browse.jpg)
+
+| Edit | Crop and straighten |
+|---|---|
+| ![The Edit panel with light sliders](docs/images/edit.jpg) | ![The Crop tool with social-media shapes](docs/images/crop.jpg) |
+
+![Sync preview between two computers](docs/images/sync.jpg)
+
 ## What it does
 
 - **Browse:** map any local folder, walk its subfolders in a tree, star favourites, search by file name,
