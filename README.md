@@ -77,7 +77,8 @@ and WebP.
 - **Shared galleries:** upload JPEGs of selected photos to a gallery server that you run yourself and send
   clients a link. See [Backup, Sync and Shared galleries](#backup-sync-and-shared-galleries).
 
-Press F1 in the app for the list of keyboard shortcuts.
+The [user guide](docs/guide/README.md) shows every feature step by step, with screenshots. Press F1 in the
+app for the list of keyboard shortcuts.
 
 ## Supported platforms
 

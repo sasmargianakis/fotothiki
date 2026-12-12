@@ -4,6 +4,8 @@ Backup and Sync are optional. They need tools that Fotothiki does not ship
 ([docs/install.md](install.md#optional-tools)) and a server or computer of your own. Both can run for a long
 time; the app keeps the computer awake while they run.
 
+Step-by-step screenshots are in the user guide: [Backup](guide/backup.md) and [Sync](guide/sync.md).
+
 Before you use either, read what each one sends and stores in [Data and privacy](data-and-privacy.md).
 
 - **Backup** makes an encrypted copy of chosen folders on a server, so you have a copy away from home.
