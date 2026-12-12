@@ -201,6 +201,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately as de
 ## Licence
 
 Fotothiki is free software under the GNU General Public License, version 3 or (at your option) any later
-version. Copyright (C) 2026 Stylianos Asmargianakis, Guru-host. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+version. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 The licences of the libraries, models and fonts the app uses or ships are listed in
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md); their texts are in [licenses/](licenses/).
