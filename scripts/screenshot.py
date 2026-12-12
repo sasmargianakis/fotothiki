@@ -593,11 +593,11 @@ def _grab_straighten_bar(app, window, mode):
     real = straighten.measure_photo
     seen = []
 
-    def gated(path, flip=False, turns=0):
+    def gated(path, *args, **kwargs):
         seen.append(path)
         if mode == "running" and len(seen) >= 3:
             gate.wait(60)
-        return real(path, flip, turns)
+        return real(path, *args, **kwargs)
 
     straighten.measure_photo = gated
     try:
