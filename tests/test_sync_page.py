@@ -215,7 +215,8 @@ def test_conflicts_row_and_everything_matches(qapp, world, core, make_page):
     assert page.nothing_card.isVisibleTo(page) and page.go_button.text() == "Done"
     assert not page.cancel_preview_button.isVisibleTo(page)
     page.go_button.click()
-    assert world.sync.state == S.IDLE and page.result_box.isVisibleTo(page)
+    wait_until(qapp, lambda: world.sync.state == S.IDLE)
+    assert page.result_box.isVisibleTo(page)
     assert world.config.pair(PAIR_DRIVE).last_summary == "everything matched"
 
 

@@ -15,13 +15,16 @@ import re
 import shutil
 import struct
 import subprocess
+import tempfile
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 
+from . import neversync
 from .library import IMAGE_EXTENSIONS
+from .move import publish_new
 from .paths import config_dir
 from .proc import system_env
 
@@ -30,7 +33,7 @@ LAYOUT_DAY = "day"
 LAYOUTS = (LAYOUT_YEAR_DAY, LAYOUT_DAY)
 
 LEDGER_NAME = "import_ledger.json"
-PART_SUFFIX = ".lrimport-part"
+PART_SUFFIX = neversync.PART_SUFFIX  # no sync ever carries a name like this; the earlier ".lrimport-part" is listed there too
 _CHUNK = 2 * 1024 * 1024
 
 _TAG_EXIF_IFD = 0x8769
@@ -384,13 +387,20 @@ def same_contents(a: Path, b: Path) -> bool:
         return False
 
 
-def _clash_free(unit: list[CardFile], taken: set[str]) -> list[str]:
+def _source_group(f: CardFile) -> tuple[Path, str]:
+    return f.path.parent, f.path.stem.lower()
+
+
+def _clash_free(unit: list[CardFile], taken: set[str], owners: dict[str, tuple[Path, str]]) -> list[str]:
     """Names for the files of one RAW+JPEG pair (same stem): all get the same ``-2``, ``-3`` ... if any clashes."""
+    group = _source_group(unit[0])
     n = 1
     while True:
         suffix = "" if n == 1 else f"-{n}"
+        stem = group[1] + suffix
         names = [f"{f.path.stem}{suffix}{f.path.suffix}" for f in unit]
-        if not any(name.lower() in taken for name in names):
+        if owners.get(stem, group) == group and not any(name.lower() in taken for name in names):
+            owners[stem] = group
             return names
         n += 1
 
@@ -417,28 +427,27 @@ def plan_import(
         plan = DayPlan(day, folder)
         existing = _existing_files(folder)
         taken = set(existing)
-        pending: list[CardFile] = []
+        # Reserve stems as well as file names. Unrelated X.ARW and X.JPG would become partners after import.
+        owners: dict[str, tuple[Path, str]] = {}
+        units: list[list[CardFile]] = []
+        open_units: dict[tuple[Path, str], list[list[CardFile]]] = {}
         for f in sorted(by_day[day], key=lambda c: (c.path.stem.lower(), c.name.lower(), str(c.path))):
+            group = _source_group(f)
             there = existing.get(f.name.lower())
             if there is not None and there[1] == f.size and same_contents(f.path, there[0]):
                 plan.skipped += 1
-            else:
-                pending.append(f)
-        # units: files with the same stem (a RAW and its JPEG) are renamed together; two files with the same
-        # full name (two cameras, or two card folders) land in different units
-        units: list[list[CardFile]] = []
-        open_units: dict[str, list[list[CardFile]]] = {}
-        for f in pending:
-            for unit in open_units.setdefault(f.path.stem.lower(), []):
+                owners.setdefault(group[1], group)
+                continue
+            for unit in open_units.setdefault(group, []):
                 if all(u.path.suffix.lower() != f.path.suffix.lower() for u in unit):
                     unit.append(f)
                     break
             else:
                 unit = [f]
-                open_units[f.path.stem.lower()].append(unit)
+                open_units[group].append(unit)
                 units.append(unit)
         for unit in units:
-            for f, name in zip(unit, _clash_free(unit, taken)):
+            for f, name in zip(unit, _clash_free(unit, taken, owners)):
                 taken.add(name.lower())
                 plan.files.append(PlannedFile(f, folder / name))
         plan.files.sort(key=lambda p: (p.source.taken, p.target.name.lower()))
@@ -469,12 +478,17 @@ Progress = Callable[[int, int, int, int, Path], None]
 
 def _copy_one(src: Path, target: Path, cancel: threading.Event, on_bytes: Callable[[int], None]) -> bool:
     """Copy ``src`` to ``target`` through a temporary name. False when cancelled (nothing is left behind).
-    A target that exists, or appears while copying, is never overwritten: FileExistsError, temp file removed."""
-    if target.exists():
+    A target that exists, or appears while copying, is never overwritten: FileExistsError, temp file removed.
+    The final name appears only when the copy is whole (``publish_new``), never as an empty file while it
+    runs, and the temporary name is one no sync carries, so a program killed in the middle leaves nothing
+    that a sync would copy."""
+    if os.path.lexists(target):
         raise FileExistsError(f"{target.name} is already in {target.parent.name}")
-    tmp = target.with_name("." + target.name + PART_SUFFIX)
+    # Create exclusively and write through that handle. Two imports must never share a partial copy.
+    fout = tempfile.NamedTemporaryFile(mode="wb", dir=target.parent, prefix=".", suffix=PART_SUFFIX, delete=False)
+    tmp = Path(fout.name)
     try:
-        with open(src, "rb") as fin, open(tmp, "wb") as fout:
+        with fout, open(src, "rb") as fin:
             while True:
                 if cancel.is_set():
                     break
@@ -487,19 +501,10 @@ def _copy_one(src: Path, target: Path, cancel: threading.Event, on_bytes: Callab
             tmp.unlink(missing_ok=True)
             return False
         shutil.copystat(src, tmp)  # keeps the modification time
-        try:  # reserve the name: fails if something took it while we were copying
-            os.close(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        try:  # fails if something took the name while we were copying
+            publish_new(tmp, target)
         except FileExistsError:
             raise FileExistsError(f"{target.name} is already in {target.parent.name}") from None
-        try:
-            os.replace(tmp, target)
-        except BaseException:
-            try:
-                if target.stat().st_size == 0:
-                    target.unlink()
-            except OSError:
-                pass
-            raise
         return True
     except BaseException:
         try:

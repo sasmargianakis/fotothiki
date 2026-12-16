@@ -17,8 +17,16 @@ import threading
 from functools import partial
 from typing import Any
 
-import shiboken6
-from PySide6.QtCore import QObject
+try:
+    import shiboken6
+    from PySide6.QtCore import QObject
+
+    _alive = shiboken6.isValid
+except ImportError:  # the phone app: core/eventloop.py's objects are never torn down from outside Python
+    from .core.eventloop import QObject
+
+    def _alive(_relay: object) -> bool:
+        return True
 
 
 class _State:
@@ -48,7 +56,7 @@ class RelayGuard:
     def emit(self, name: str, *args: Any) -> bool:
         state = self._state
         with state.lock:
-            if state.closed or not shiboken6.isValid(self.relay):
+            if state.closed or not _alive(self.relay):
                 return False
             getattr(self.relay, name).emit(*args)
             return True

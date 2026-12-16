@@ -20,6 +20,8 @@ every day in a working photography business.
   as a Hetzner Storage Box, with restore from inside the app.
 - **Sync between your computers.** Keep the library on a second computer or an external drive the same,
   with a preview before anything changes.
+- **Sync through your own storage, and a phone app.** Several computers and an Android phone can share one
+  library through an S3, WebDAV or SFTP storage you choose. The phone can keep small previews only.
 - **Client galleries.** Send a link to a gallery on a server you host yourself.
 - **Private.** No account, no subscription, no cloud service. Face recognition runs on your computer.
 
@@ -35,6 +37,10 @@ and WebP.
 | ![The Edit panel with light sliders](docs/images/edit.jpg) | ![The Crop tool with social-media shapes](docs/images/crop.jpg) |
 
 ![Sync preview between two computers](docs/images/sync.jpg)
+
+![Storage sync: changes waiting, the storage and the devices](docs/images/storage.jpg)
+
+![The Android app: folders, an album and the Light sliders](docs/images/phone.jpg)
 
 ## What it does
 
@@ -74,6 +80,12 @@ and WebP.
   restore photos from them.
 - **Sync:** keeps this computer's library, another computer's library and an external drive the same,
   made with Unison. You see what will change first, and anything it replaces is kept for 30 days.
+- **Storage sync:** keeps the library the same on several devices through a storage you choose (S3, WebDAV
+  or SFTP). It can run by itself, asks when two devices changed the same photo, and keeps what it replaces
+  for 30 days. A device can keep everything, chosen folders or previews only. See the
+  [Storage sync guide](docs/guide/storage-sync.md).
+- **Android app:** browse, edit with the same Light sliders and Auto, tag, export and share on a phone, alone
+  or joined to the same storage. See [docs/install.md](docs/install.md#android).
 - **Shared galleries:** upload JPEGs of selected photos to a gallery server that you run yourself and send
   clients a link. See [Backup, Sync and Shared galleries](#backup-sync-and-shared-galleries).
 
@@ -86,6 +98,7 @@ app for the list of keyboard shortcuts.
 |---|---|
 | Linux, x86_64 | Primary target. AppImage, or install with pip/pipx. |
 | macOS, Apple Silicon | Supported. The released build needs macOS 27 or newer and is **not signed**. |
+| Android 10 or newer, 64-bit ARM | Supported. An APK on the release page, not on Google Play. |
 | Windows | Planned. |
 
 Python 3.13 and 3.14 are supported for pip installs. The AppImage and the macOS app carry their own
@@ -116,6 +129,9 @@ fotothiki
 
 macOS: unzip `Fotothiki-<version>-macOS-arm64.zip`, move `Fotothiki.app` to Applications, then follow the
 first-start steps for an unsigned app in [docs/install.md](docs/install.md#macos).
+
+Android: download `Fotothiki-<version>-android-arm64.apk` on the phone and open it. See
+[docs/install.md](docs/install.md#android).
 
 Release files are listed on `https://github.com/sasmargianakis/fotothiki/releases`. Each release has a
 `SHA256SUMS` file to check them against.
@@ -193,6 +209,13 @@ Building the AppImage and the macOS app is described in `packaging/RELEASING.md`
   the Sync holding folder after its days are over, or when you press *Empty now*.
 - **Sync is for your own computers.** It works between this computer and one other computer, and between
   this computer and one external drive, with no cloud service in between.
+
+## Support and custom work
+
+Bugs and ideas go to [GitHub Issues](https://github.com/sasmargianakis/fotothiki/issues), where everyone can see
+and discuss them. For a custom version, a feature on your own timeline, or help setting Fotothiki up for a
+studio or business, [Guru-host](https://guru-host.co.uk/services/fotothiki/) takes on paid work. Everything
+built that way stays under GPL-3.0-or-later.
 
 ## Contributing and security
 

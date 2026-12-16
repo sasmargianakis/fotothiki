@@ -8,7 +8,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from .db import Database
-from .store import remove_gallery_files
+from .store import KINDS, remove_gallery_files, split_file_name, valid_slug
 
 log = logging.getLogger("gallery_server.sweep")
 STALE_SECONDS = 24 * 3600
@@ -39,9 +39,38 @@ def sweep(db: Database, photos_dir: Path, today: date, now: float | None = None)
                     stale += 1
             except OSError:
                 pass
+    stale += _old_editions(db, photos_dir, now)
     if removed or stale:
         log.info("sweep: removed %d galleries, %d stale uploads", len(removed), stale)
     return {"galleries": removed, "incoming": stale, "pending": pending}
+
+
+def _old_editions(db: Database, photos_dir: Path, now: float) -> int:
+    """Files no photo shows any more (an edition that was replaced, or one that was never finished), a day
+    after they were last written or replaced (the server touches a file when its edition is replaced)."""
+    gone = 0
+    try:
+        slugs = [d.name for d in photos_dir.iterdir() if d.is_dir() and valid_slug(d.name)]
+    except OSError:
+        return 0
+    for slug in slugs:
+        shown = db.editions(slug)
+        for kind in KINDS:
+            try:
+                files = list((photos_dir / slug / kind).iterdir())
+            except OSError:
+                continue
+            for f in files:
+                parts = split_file_name(f.name)
+                if parts is None or (parts[0] in shown and shown[parts[0]] == parts[1]):
+                    continue
+                try:
+                    if (now - f.stat().st_mtime > STALE_SECONDS
+                            and db.expire_kind(slug, parts[0], kind, parts[1], f, now - STALE_SECONDS)):
+                        gone += 1
+                except OSError:
+                    pass
+    return gone
 
 
 async def sweep_forever(run, interval: float = 3600):

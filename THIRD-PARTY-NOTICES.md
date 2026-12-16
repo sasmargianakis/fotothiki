@@ -24,7 +24,8 @@ The release artifacts covered:
 - the Linux AppImage (PyInstaller, Python 3.13 in the build that was inspected);
 - the Python wheel/sdist of Fotothiki itself (pure Python plus icons and data; its runtime dependencies are
   installed by `pip` from PyPI and are not part of the wheel);
-- the gallery server container image built from `gallery-server/Dockerfile`.
+- the gallery server container image built from `gallery-server/Dockerfile`;
+- from 2.1.0, the Android APK, in its own section near the end ("Android app").
 
 Versions below are those of the 2.0.0 bundles, built with `packaging/constraints.txt`. How this list was
 made: the macOS list from walking a built bundle (the PyInstaller archive, the `Frameworks` tree, the
@@ -39,7 +40,7 @@ Items marked "not verified" were not checked against the actual 2.0.0 artifact.
 
 | Component | Version | Licence (SPDX) | Copyright line | Licence text in `licenses/` | Upstream |
 |---|---|---|---|---|---|
-| Fotothiki (this project) | 2.0.0 | GPL-3.0-or-later | Copyright (C) 2026 Stylianos Asmargianakis, Guru-host | `LICENSE` (top level) | this repository |
+| Fotothiki (this project) | 2.1.0 | GPL-3.0-or-later | Copyright (C) 2026 Stylianos Asmargianakis, Guru-host | `LICENSE` (top level) | this repository |
 | PySide6-Essentials (Qt for Python) and shiboken6 | 6.12.1 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only (also offered commercially) | Copyright (C) The Qt Company Ltd. | `LGPL-3.0.txt`, `../LICENSE` (GPL-3.0) | https://code.qt.io/cgit/pyside/pyside-setup.git (tag v6.12.1) |
 | Qt (the shared libraries inside PySide6: Core, DBus, Gui, Network, OpenGL, OpenGLWidgets, Svg, Widgets, plus plugins) | 6.12.1 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only (also offered commercially) | Copyright (C) The Qt Company Ltd. and others | `LGPL-3.0.txt`, `../LICENSE` | https://download.qt.io/official_releases/qt/6.12/6.12.1/ |
 | numpy (with OpenBLAS, LAPACK, pocketfft, Highway, x86-simd-sort, SVML, libdivide and others) | 2.5.5 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | Copyright (c) 2005-2025, NumPy Developers; others in the files | `numpy/` (all of the wheel's licence files, same layout) | https://numpy.org |
@@ -213,6 +214,346 @@ zlib, PCRE2, double-conversion, MD4C, Pixman, SQLite, TinyCBOR, and others under
 public-domain terms. The PySide6 wheel does not ship their licence texts. They are published in the Qt sources
 named above and at https://doc.qt.io/qt-6/licenses-used-in-qt.html.
 
+## Added after 2.0.0: SFTP storage for the storage sync
+
+Not part of the 2.0.0 artifacts. The storage sync talks to an SFTP server through paramiko, which the wheel
+lists as a dependency and which the 2.1.0 bundles carry. Versions are those of `packaging/constraints.txt`,
+which both bundles are built with; paramiko 5.1.0, cryptography 51.0.1 and invoke 3.0.3 were seen in the
+2.1.0 macOS bundle's package metadata. The rest of what the 2.1.0 bundles hold was **not verified** against
+the tables of the 2.0.0 bundles above; the Ubuntu system libraries of the 2.1.0 AppImage are the same packages
+as listed in `licenses/linux-system/`.
+
+| Component | Version | Licence (SPDX) | Copyright line | Licence text in `licenses/` | Upstream |
+|---|---|---|---|---|---|
+| paramiko | 5.1.0 | LGPL-2.1-or-later | Copyright (C) 2003-2011 Robey Pointer and contributors | `LGPL-2.1.txt` | https://github.com/paramiko/paramiko |
+| cryptography (with OpenSSL and Rust crates compiled in) | 51.0.1 | Apache-2.0 OR BSD-3-Clause; OpenSSL: Apache-2.0 | Copyright (c) Individual contributors | `python/cryptography-LICENSE.txt`, `python/cryptography-LICENSE.BSD.txt`, `Apache-2.0.txt` | https://github.com/pyca/cryptography |
+| bcrypt (Rust crates compiled in) | 5.1.0 | Apache-2.0 | see upstream | `Apache-2.0.txt` | https://github.com/pyca/bcrypt |
+| PyNaCl (with libsodium compiled in) | 1.6.2 | Apache-2.0; libsodium: ISC | libsodium: Copyright (c) 2013-2026 Frank Denis | `Apache-2.0.txt`, `python/PyNaCl-LICENSE.libsodium.txt` | https://github.com/pyca/pynacl |
+| invoke | 3.0.3 | BSD-2-Clause | Copyright (c) 2020 Jeff Forcier | `python/invoke-LICENSE.txt` | https://github.com/pyinvoke/invoke |
+| cffi | 2.1.1 | MIT-0 | see upstream | `python/cffi-LICENSE.txt` | https://github.com/python-cffi/cffi |
+| pycparser | 3.12 | BSD-3-Clause | Copyright (c) 2008-2027, Eli Bendersky | `python/pycparser-LICENSE.txt` | https://github.com/eliben/pycparser |
+
+Licence check against GPL-3.0-or-later: all of these may be combined with and shipped inside a GPL-3.0-or-later
+program. paramiko's source files say "either version 2.1 of the License, or (at your option) any later
+version"; it is used unmodified, as plain Python files a user can replace, and its source at the exact version
+is the `paramiko-5.1.0.tar.gz` on PyPI (git tag `5.1.0`).
+
+### Native libraries and Rust crates inside the SFTP wheels
+
+The installed Linux cryptography wheel lists OpenSSL in `sboms/sbom.json` and its Rust dependencies in
+`sboms/cryptography-rust.cyclonedx.json`. The bcrypt wheel has no such list. Its rows use the 5.1.0 source
+distribution's `src/_bcrypt/Cargo.lock` and the licence declarations in the matching crates, checked against
+the lockfile checksums. These lists include build tools and platform-specific dependencies. Their presence
+in the final binaries is **not verified**. No OpenSSL dependency was found in bcrypt's lockfile.
+For a choice including Apache-2.0 the Apache option is taken. The OpenSSL licence comes from
+[upstream](https://github.com/openssl/openssl/blob/openssl-4.1.1/LICENSE.txt).
+
+| Library | Version | Where it comes from | Licence (SPDX) | Text |
+|---|---|---|---|---|
+| OpenSSL | 4.1.1 | cryptography wheel | Apache-2.0 | `Apache-2.0.txt` |
+| libsodium | 1.0.20 (PyNaCl 1.6.2 source distribution, binary version not verified) | PyNaCl wheel | ISC | `python/PyNaCl-LICENSE.libsodium.txt` |
+| bcrypt-rust | 0.1.0 | bcrypt wheel | Apache-2.0 | `Apache-2.0.txt` |
+| asn1 | 0.25.1 | cryptography wheel | BSD-3-Clause | below |
+| asn1_derive | 0.25.1 | cryptography wheel | BSD-3-Clause | below |
+| base64 | 0.23.1 | cryptography / bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| bcrypt | 0.19.3 | bcrypt wheel | MIT | below |
+| bcrypt-pbkdf | 0.11.0 | bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| bitflags | 2.13.2 | cryptography wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| block-buffer | 0.12.1 | bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| blowfish | 0.10.0 | bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| byteorder | 1.5.0 | bcrypt wheel | Unlicense OR MIT | below (MIT option) |
+| cc | 1.12.0 | cryptography wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| cfg-if | 1.0.5 | cryptography / bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| cipher | 0.5.2 | bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| cmov | 0.5.4 | bcrypt wheel | Apache-2.0 OR MIT | `Apache-2.0.txt` |
+| cpufeatures | 0.3.1 | bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| crypto-common | 0.2.2 | bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| cryptography-cffi | 0.51.1 | cryptography wheel | Apache-2.0 OR BSD-3-Clause | `Apache-2.0.txt` |
+| cryptography-crypto | 0.51.1 | cryptography wheel | Apache-2.0 OR BSD-3-Clause | `Apache-2.0.txt` |
+| cryptography-keepalive | 0.51.1 | cryptography wheel | Apache-2.0 OR BSD-3-Clause | `Apache-2.0.txt` |
+| cryptography-key-parsing | 0.51.1 | cryptography wheel | Apache-2.0 OR BSD-3-Clause | `Apache-2.0.txt` |
+| cryptography-openssl | 0.51.1 | cryptography wheel | Apache-2.0 OR BSD-3-Clause | `Apache-2.0.txt` |
+| cryptography-x509 | 0.51.1 | cryptography wheel | Apache-2.0 OR BSD-3-Clause | `Apache-2.0.txt` |
+| cryptography-x509-verification | 0.51.1 | cryptography wheel | Apache-2.0 OR BSD-3-Clause | `Apache-2.0.txt` |
+| ctutils | 0.4.2 | bcrypt wheel | Apache-2.0 OR MIT | `Apache-2.0.txt` |
+| digest | 0.11.3 | bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| find-msvc-tools | 0.1.16 | cryptography wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| foreign-types | 0.3.2 | cryptography wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| foreign-types-shared | 0.1.1 | cryptography wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| getrandom | 0.4.3 | bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| heck | 0.5.0 | cryptography / bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| hybrid-array | 0.4.15 | bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| inout | 0.2.5 | bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| itoa | 1.0.19 | cryptography wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| libc | 0.2.191 | cryptography / bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| once_cell | 1.21.4 | cryptography / bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| openssl | 0.10.82 | cryptography wheel | Apache-2.0 | `Apache-2.0.txt` |
+| openssl-macros | 0.1.1 | cryptography wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| openssl-sys | 0.9.118 | cryptography wheel | MIT | below |
+| pbkdf2 | 0.13.0 | bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| pem | 4.0.0 | cryptography wheel | MIT | below |
+| pkg-config | 0.3.34 | cryptography wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| portable-atomic | 1.15.0 | cryptography / bcrypt wheel | Apache-2.0 OR MIT | `Apache-2.0.txt` |
+| proc-macro2 | 1.0.107 | cryptography / bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| pyo3 | 0.30.1 | cryptography / bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| pyo3-build-config | 0.30.1 | cryptography / bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| pyo3-ffi | 0.30.1 | cryptography / bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| pyo3-macros | 0.30.1 | cryptography / bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| pyo3-macros-backend | 0.30.1 | cryptography / bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| quote | 1.0.47 | cryptography / bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| r-efi | 6.0.0 | bcrypt wheel | MIT OR Apache-2.0 OR LGPL-2.1-or-later | `Apache-2.0.txt` |
+| self_cell | 1.3.0 | cryptography wheel | Apache-2.0 OR GPL-2.0-only | `Apache-2.0.txt` |
+| sha2 | 0.11.0 | bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| shlex | 2.0.1 | cryptography wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| subtle | 2.6.1 | bcrypt wheel | BSD-3-Clause | below |
+| syn | 2.0.119 | cryptography wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| syn | 3.0.10 | cryptography wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| syn | 3.0.9 | bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| target-lexicon | 0.13.5 | bcrypt wheel | Apache-2.0 WITH LLVM-exception | `Apache-2.0.txt`, below |
+| target-lexicon | 0.13.6 | cryptography wheel | Apache-2.0 WITH LLVM-exception | `Apache-2.0.txt`, below |
+| typenum | 1.20.1 | bcrypt wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| unicode-ident | 1.0.27 | cryptography / bcrypt wheel | (MIT OR Apache-2.0) AND Unicode-3.0 | `Apache-2.0.txt`, below |
+| vcpkg | 0.2.15 | cryptography wheel | MIT OR Apache-2.0 | `Apache-2.0.txt` |
+| zeroize | 1.9.1 | bcrypt wheel | Apache-2.0 OR MIT | `Apache-2.0.txt` |
+
+**asn1 0.25.1, asn1_derive 0.25.1**
+
+```
+Copyright (c) Alex Gaynor and individual contributors.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+    1. Redistributions of source code must retain the above copyright notice,
+       this list of conditions and the following disclaimer.
+
+    2. Redistributions in binary form must reproduce the above copyright
+       notice, this list of conditions and the following disclaimer in the
+       documentation and/or other materials provided with the distribution.
+
+    3. Neither the name of rust-asn1 nor the names of its contributors may be used
+       to endorse or promote products derived from this software without
+       specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+**bcrypt 0.19.3**
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2020 Vincent Prouillet
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+**byteorder 1.5.0**
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2015 Andrew Gallant
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+**openssl-sys 0.9.118**
+
+```
+Copyright (c) 2014 Alex Crichton
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+**pem 4.0.0**
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2016 Jonathan Creekmore
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+**subtle 2.6.1**
+
+```
+Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence. All rights reserved.
+Copyright (c) 2016-2024 Isis Agora Lovecruft. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+1. Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
+IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
+TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
+PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
+TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+**target-lexicon 0.13.5, target-lexicon 0.13.6**
+
+```
+--- LLVM Exceptions to the Apache 2.0 License ----
+
+As an exception, if, as a result of your compiling your source code, portions
+of this Software are embedded into an Object form of such source code, you
+may redistribute such embedded portions in such Object form without complying
+with the conditions of Sections 4(a), 4(b) and 4(d) of the License.
+
+In addition, if you combine or link compiled forms of this Software with
+software that is licensed under the GPLv2 ("Combined Software") and if a
+court of competent jurisdiction determines that the patent provision (Section
+3), the indemnity provision (Section 9) or other Section of the License
+conflicts with the conditions of the GPLv2, you may retroactively and
+prospectively choose to deem waived or otherwise exclude such Section(s) of
+the License, but only in their entirety and only with respect to the Combined
+Software.
+```
+
+**unicode-ident 1.0.27**
+
+```
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2023 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+```
+
 ## Programs Fotothiki runs but does not ship
 
 These are not part of any artifact; they are started from the user's system if present. Nothing in this file
@@ -224,6 +565,41 @@ covers them.
 - secret-tool (libsecret) for storing a password in the desktop keyring
 - udisksctl (udisks2) and gio (GLib) for mounting and ejecting drives
 - the operating system's file manager, Trash and keyring services
+
+## Android app (2.1.0)
+
+The APK `Fotothiki-2.1.0-android-arm64.apk` is built with Chaquopy from `mobile/app/` and carries Fotothiki's
+own `core/` code, a Python runtime and the packages below. The versions are those the 2.1.0 release build
+installed (read from its package metadata). The licences are those the upstream projects state; the
+licence files inside the Android wheels were **not verified**, and the texts are those in `licenses/`
+where the same licence is already there, otherwise "see upstream". The app shows the components and the
+licence texts it carries under Settings › About and licences (`About.kt`; keep that list in step with
+this table).
+
+| Component | Version | Licence (SPDX) | Upstream |
+|---|---|---|---|
+| Fotothiki (`core/`, the storage sync manager, the phone's own code) | 2.1.0 | GPL-3.0-or-later | this repository |
+| Chaquopy (Gradle plugin and runtime) | 17.2.0 | MIT | https://github.com/chaquo/chaquopy |
+| CPython runtime and standard library (with OpenSSL and SQLite as built by Chaquopy; versions not verified) | 3.13 | PSF-2.0; OpenSSL: Apache-2.0; SQLite: public domain | https://www.python.org |
+| numpy (with `chaquopy_openblas` 0.2.20 and `chaquopy_libgfortran` 4.9) | 1.26.2 | BSD-3-Clause; OpenBLAS: BSD-3-Clause; libgfortran: GPL-3.0-or-later WITH GCC-exception-3.1 | https://numpy.org |
+| Pillow (with `chaquopy_freetype` 2.9.1 and `chaquopy_libjpeg` 1.5.3, libjpeg-turbo) | 11.0.0 | MIT-CMU; FreeType: FTL; libjpeg-turbo: IJG AND BSD-3-Clause | https://python-pillow.org |
+| rawpy (our own Android build, `mobile/testbuild/wheels/build_rawpy.sh`) | 0.28.0 | MIT | https://github.com/letmaik/rawpy |
+| LibRaw (inside rawpy; with zlib from the NDK and libjpeg-turbo) | the one rawpy 0.28.0 carries; libjpeg-turbo 3.2.1 | LGPL-2.1 (chosen from "LGPL-2.1 or CDDL-1.0") | https://www.libraw.org |
+| `chaquopy_libcxx` (LLVM libc++ from the NDK) | 180000 | Apache-2.0 WITH LLVM-exception | https://libcxx.llvm.org |
+| `chaquopy_libffi` | 3.3 | MIT | https://github.com/libffi/libffi |
+| paramiko | 5.1.0 | LGPL-2.1-or-later | https://github.com/paramiko/paramiko |
+| cryptography (with OpenSSL and Rust crates compiled in) | 42.0.8 | Apache-2.0 OR BSD-3-Clause | https://github.com/pyca/cryptography |
+| bcrypt | 3.2.2 | Apache-2.0 | https://github.com/pyca/bcrypt |
+| PyNaCl (with libsodium compiled in) | 1.5.0 | Apache-2.0; libsodium: ISC | https://github.com/pyca/pynacl |
+| invoke | 3.0.3 | BSD-2-Clause | https://github.com/pyinvoke/invoke |
+| cffi | 1.17.1 | MIT | https://github.com/python-cffi/cffi |
+| pycparser | 3.12 | BSD-3-Clause | https://github.com/eliben/pycparser |
+| Kotlin standard library and the Android Gradle plugin's runtime parts | not verified | Apache-2.0 | https://kotlinlang.org, https://developer.android.com |
+
+The versions of cryptography, bcrypt, PyNaCl and cffi are older than the desktop's because they are the
+newest ones Chaquopy offers for Android. Source for the LGPL parts: LibRaw's and paramiko's source archives
+at these versions are attached to the release (see "Source code" above); the script that builds LibRaw for
+Android is in this repository.
 
 ## Not found / not verified
 

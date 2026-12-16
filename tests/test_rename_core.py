@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from fotothiki.core import rename
+from fotothiki.core import noreplace, rename
 from fotothiki.core.sidecar import sidecar_path
 
 
@@ -85,6 +85,8 @@ def test_case_only_change_on_a_case_insensitive_file_system(tmp_path, monkeypatc
     def actual(p):
         """The existing file whose name matches ``p`` ignoring case, else None."""
         p = Path(p)
+        if not p.parent.is_dir():
+            return None
         for q in p.parent.iterdir():
             if q.name.lower() == p.name.lower():
                 return q
@@ -98,7 +100,14 @@ def test_case_only_change_on_a_case_insensitive_file_system(tmp_path, monkeypatc
         calls.append((Path(a).name, Path(b).name))
         real_rename(a, b)
 
+    real_new = noreplace.move_new
+
+    def fake_new(a, b, **kwargs):  # the final name is given without ever replacing, never a plain rename
+        calls.append((Path(a).name, Path(b).name))
+        return real_new(a, b, **kwargs)
+
     monkeypatch.setattr(os, "rename", fake_rename)
+    monkeypatch.setattr(noreplace, "move_new", fake_new)
     step = rename.plan_rename(tmp_path / "kayak.JPG", "Kayak")
     assert rename.problem(tmp_path / "kayak.JPG", "Kayak") == ""
     rename.run(step)
@@ -136,3 +145,32 @@ def test_a_failing_sidecar_rolls_the_photo_back(tmp_path):
     assert listing(tmp_path) == ["X.JPG"]
     assert (tmp_path / ".fotothiki" / "K.JPG.json").read_text() == "other"
     assert sidecar_path(tmp_path / "X.JPG").read_text() == "{}"
+
+
+def test_a_stray_sidecar_at_the_new_name_is_a_problem_and_never_adopted(tmp_path):
+    from fotothiki.core.sidecar import sidecar_path
+
+    touch(tmp_path, "x.jpg")
+    stray = sidecar_path(tmp_path / "y.jpg")
+    stray.parent.mkdir()
+    stray.write_text('{"version": 1, "tags": ["not mine"]}')
+    assert "already in this folder" in rename.problem(tmp_path / "x.jpg", "y")
+    with pytest.raises(FileExistsError):
+        rename.run(rename.plan_rename(tmp_path / "x.jpg", "y"))
+    assert (tmp_path / "x.jpg").exists() and not (tmp_path / "y.jpg").exists()
+    assert stray.read_text() == '{"version": 1, "tags": ["not mine"]}'
+
+
+def test_a_file_that_appears_before_the_rename_is_not_replaced(tmp_path, monkeypatch):
+    touch(tmp_path, "x.jpg")
+    steps = rename.plan_rename(tmp_path / "x.jpg", "y")
+    real = noreplace.move_new
+
+    def late(a, b, **kwargs):
+        (tmp_path / "y.jpg").write_bytes(b"theirs")  # created after the check, before the final name is given
+        return real(a, b, **kwargs)
+
+    monkeypatch.setattr(noreplace, "move_new", late)
+    with pytest.raises(FileExistsError):
+        rename.run(steps)
+    assert (tmp_path / "y.jpg").read_bytes() == b"theirs" and (tmp_path / "x.jpg").exists()

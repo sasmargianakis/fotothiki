@@ -25,7 +25,7 @@ from zipstream import ZipStream
 from . import pages
 from .db import Database
 from .settings import Settings
-from .store import KINDS, MAX_FULL_BYTES, new_slug, photo_path, remove_gallery_files, remove_photo_files, valid_name, valid_slug
+from .store import KINDS, MAX_FULL_BYTES, new_slug, photo_path, remove_gallery_files, remove_photo_files, valid_edition, valid_name, valid_slug
 from .sweep import STALE_SECONDS, sweep, sweep_forever  # noqa: F401
 
 log = logging.getLogger("gallery_server.app")
@@ -251,6 +251,24 @@ def create_app(settings: Settings | None = None, today: Callable[[], date] | Non
             return Response(status_code=204, headers={"Cache-Control": NO_STORE})
         return await api(request, go)
 
+    def supersede(slug: str, name: str, old: str) -> None:
+        """The files of the edition just replaced stay a day (a zip being sent may still read them), counted
+        from now; the sweep removes them."""
+        for kind in KINDS:
+            try:
+                os.utime(photo_path(s.photos_dir, slug, kind, name, old or None))
+            except OSError:
+                pass
+
+    def plain_again(slug: str, name: str, edition: str) -> None:
+        for kind in KINDS:
+            try:
+                os.replace(photo_path(s.photos_dir, slug, kind, name, edition),
+                           photo_path(s.photos_dir, slug, kind, name))
+            except OSError:
+                pass
+        db.clear_edition(slug, name)
+
     async def put_photo(request):
         async def go(request):
             slug = request.path_params["slug"]
@@ -270,6 +288,9 @@ def create_app(settings: Settings | None = None, today: Callable[[], date] | Non
                         taken = taken.replace(tzinfo=zone)
                 except ValueError:
                     raise ApiError(400, "X-Taken-At must be an ISO 8601 time.")
+            edition = request.headers.get("x-edition")
+            if edition is not None and not valid_edition(edition):
+                raise ApiError(400, "X-Edition must be 16 to 32 lowercase hex characters.")
             too_big = ApiError(413, "That file is over 60 MB.")
             declared = request.headers.get("content-length")
             if declared and declared.isdigit() and int(declared) > MAX_FULL_BYTES:
@@ -291,12 +312,24 @@ def create_app(settings: Settings | None = None, today: Callable[[], date] | Non
                         f.write(chunk)
                 if head != JPEG_MAGIC:
                     raise ApiError(415, "That is not a JPEG file.")
-                dest = photo_path(s.photos_dir, slug, kind, name)
+                dest = photo_path(s.photos_dir, slug, kind, name, edition)
 
                 def finish():
                     dest.parent.mkdir(parents=True, exist_ok=True)
-                    os.replace(tmp, dest)
-                    complete = db.set_photo_kind(slug, name, kind, total, taken)
+                    if edition is None:
+                        shown = (db.photo(slug, name) or {}).get("edition")
+                        if shown:
+                            # Restore plain names before publishing the legacy upload, or the old file wins.
+                            plain_again(slug, name, shown)
+                        os.replace(tmp, dest)
+                        complete = db.set_photo_kind(slug, name, kind, total, taken)
+                    else:
+                        with db.edition_write() as c:
+                            os.replace(tmp, dest)
+                            done = db.stage_kind(c, s.photos_dir, slug, name, kind, edition, total, taken)
+                            if done is not None and done[0]:
+                                supersede(slug, name, done[1])
+                            complete = None if done is None else done[0]
                     if complete is None:  # the gallery was deleted (or tombstoned) while we uploaded
                         remove_gallery_files(s.photos_dir, slug)
                         raise ApiError(404, "No such gallery.")
@@ -371,10 +404,11 @@ def create_app(settings: Settings | None = None, today: Callable[[], date] | Non
                     return False
                 if kind == "full" and request.method == "GET":
                     db.count(slug, "photo_downloads")
-                return True
-            if not await run_in_threadpool(work):
+                return p["edition"] or None
+            shown = await run_in_threadpool(work)
+            if shown is False:
                 return not_found()
-            path = photo_path(s.photos_dir, slug, kind, name)
+            path = photo_path(s.photos_dir, slug, kind, name, shown)
             if not path.is_file():
                 return not_found()
             kw = {}
@@ -399,7 +433,8 @@ def create_app(settings: Settings | None = None, today: Callable[[], date] | Non
         if found is None or not found[1]:
             return not_found()
         g, photos = found
-        zs = build_zip([(photo_path(s.photos_dir, slug, "full", p["name"]), p["name"]) for p in photos])
+        zs = build_zip([(photo_path(s.photos_dir, slug, "full", p["name"], p["edition"]), p["name"])
+                       for p in photos])
         title = re.sub(r"[\x00-\x1f\x7f/\\\"]", "_", g["title"]).strip() or "photos"
         filename = f"{title} {g['date_from']}.zip"
         ascii_name = re.sub(r"[^A-Za-z0-9 ._()+-]", "_", filename)

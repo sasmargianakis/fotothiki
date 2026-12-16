@@ -304,6 +304,7 @@ class ShareDialog(QDialog):
         self.done_when.setWordWrap(True)
         self.done_failed = _label("", "warn")
         self.done_failed.setWordWrap(True)
+        self.done_failed.setTextFormat(Qt.TextFormat.PlainText)
         link = QHBoxLayout()
         link.setSpacing(8)
         self.link_field = QLineEdit()
@@ -350,6 +351,7 @@ class ShareDialog(QDialog):
         v.setSpacing(4)
         self.problem_title = _label("", "warn")
         self.problem_title.setWordWrap(True)
+        self.problem_title.setTextFormat(Qt.TextFormat.PlainText)
         self.problem_hint = _label("", "dim")
         self.problem_hint.setWordWrap(True)
         v.addWidget(self.problem_title)
@@ -569,7 +571,7 @@ class ShareDialog(QDialog):
         self._show_page(self.PAGE_UPLOADING)
 
     def _set_progress(self, done: int, total: int, bytes_done: int, bytes_total: int) -> None:
-        self.upload_label.setText(share.progress_text(done, total, bytes_done, bytes_total))
+        self.upload_label.setText(self._manager.bringing or share.progress_text(done, total, bytes_done, bytes_total))
         self.progress.setRange(0, max(1, bytes_total))
         self.progress.setValue(min(bytes_done, max(1, bytes_total)))
 
@@ -582,7 +584,7 @@ class ShareDialog(QDialog):
         self.done_title.setText(ok + _escape(photos_online_text(result)))
         expires = g.parse_day(result.expires_on)
         self.done_when.setText(f"It will be deleted on {g.long_date(expires)}." if expires else "")
-        self.done_failed.setText(f"{g.plural(len(result.failed), 'photo')} could not be shared." if result.failed else "")
+        self.done_failed.setText(result.message)
         self.done_failed.setVisible(bool(result.failed))
         self.link_field.setText(result.url)
         self.copy_button.setText("Copy link")

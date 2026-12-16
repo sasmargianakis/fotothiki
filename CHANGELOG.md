@@ -1,5 +1,66 @@
 # Changelog
 
+## 2.1.0 (2026-12-16)
+
+Storage sync and the first Android app.
+
+### Storage sync
+
+- **A new way to keep a library the same on several devices**, through a storage you choose: S3, WebDAV or
+  SFTP. Each device sends its changes there and picks up the others'. The devices need not be on at the
+  same time, and there is no account. It is off until you turn it on on the Sync page; until then no storage
+  is contacted. Guide: `docs/guide/storage-sync.md`.
+- Set-up tests the connection before anything is sent. A computer that joins sees a summary of what will
+  happen and starts it itself. The first upload can be paused and carries on where it stopped; the storage
+  card shows its progress, also of large files, with the size, the number of files and the time left.
+- Sync runs by itself a minute after changes stop, when the app opens and every few minutes, or only on
+  **Sync now** if you prefer.
+- Edits made to the same photo on two devices are combined part by part. When that is not possible the app
+  asks, one question at a time, and shows both versions. A photo moved on one device, even more than once,
+  is moved on the others too, and edits made meanwhile elsewhere go with it.
+- **Big deletions ask first.** When more photos than a limit (50 by default) are gone from a device, or the
+  edits and tags of that many photos are gone while the photos are still there, the sync asks before it
+  passes that on to the other devices. Missing edits and tags can be brought back from there. The rest of
+  the sync carries on meanwhile.
+- What a sync deletes or replaces is kept for 30 days, in a holding folder on the device and on the storage,
+  with Restore and Empty now.
+- **What this computer keeps:** everything, chosen folders, or previews only. A photo kept as a preview can be
+  viewed, edited and tagged; its original is fetched for full size, export and sharing.
+- **Check the storage** compares the storage with its records.
+- A photo that is on the storage only cannot be moved, renamed or deleted; a sentence says where to change
+  what the computer keeps.
+- SFTP set-up shows the server's key fingerprint before a password is sent and can make the library's folder
+  when only that one is missing. A plain `http://` storage needs a ticked box under the warning.
+
+### Android app
+
+- **Fotothiki for Android** (Android 10 and newer, 64-bit ARM), as an APK on the release page. It uses the
+  same code as the desktop for RAW and JPEG, the Light sliders and Auto, so a photo looks the same on both.
+- Add photos from the camera, folders, tags, export and share, and Delete with a 30-day holding folder.
+- The library is `Pictures/Fotothiki`, so other gallery apps see it and it stays when the app is removed.
+  This needs Android's "All files access". It can live inside the app instead.
+- Storage sync with the same storages as the desktop (S3 and SFTP were tested), **Previews only** by default,
+  **Keep on this phone** for a photo or a folder, **Free up space**, and Wi-Fi only. The storage login is kept
+  in the Android Keystore.
+
+### Safety fixes
+
+- **Moves, imports and duplicate clean-up** check the drive and the file again just before acting, keep an
+  original and its edits together, and do not overwrite a file that appeared or changed meanwhile.
+- **The Sync between computers** does not overwrite a change made on a computer while a sync was running.
+  Storage sync does the same on the device and on the storage (local folders, S3 and SFTP).
+- **Export** does not replace a file it did not make: the new file gets a number.
+- **Gallery server:** a gallery's edition is checked again just before it is published or expired.
+
+### Other changes
+
+- Export and Share bring the originals they need from the storage first.
+- Edited photos show their edits in the phone's grid, drawn by the same code as the desktop's thumbnails.
+- The phone app lists the open-source software it carries, with the licence texts, under Settings › About and
+  licences. In the desktop's Help, Guru-host is a link.
+- A step-by-step user guide with screenshots, in `docs/guide/`.
+- The SFTP storage uses Paramiko, a new dependency for pip installs.
+
 ## 2.0.0 (2026-12-11)
 
 First public release.

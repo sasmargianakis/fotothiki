@@ -1,17 +1,21 @@
 """The app's own SSH identity for a server (backup storage, or another computer for Sync). No Qt here.
 
 A separate key and ``known_hosts`` live in ``<config>/ssh`` so the user's own ``~/.ssh`` is never read or
-changed. The account's password is used once, through ``SSH_ASKPASS``, to install the public key;
+changed. The account's password is used once, through ``SSH_ASKPASS`` or Paramiko, to install the public key;
 after that every connection (including restic's) uses the key only.
 """
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import logging
 import os
 import shutil
 import socket
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -182,8 +186,8 @@ def _merge_authorized_keys(existing: str, public_key: str) -> str:
     for line in lines:
         if line.split()[:2] == ident:
             return existing if existing.endswith("\n") or not existing else existing + "\n"
-    lines.append(new)
-    return "\n".join(lines) + "\n"
+    separator = "" if not existing or existing.endswith("\n") else "\n"
+    return existing + separator + new + "\n"
 
 
 def _q(path: str | Path) -> str:
@@ -238,18 +242,14 @@ def _explain(stderr: str, *, password: bool = False) -> str:
     if any(s in low for s in ("connection refused", "no route", "network is unreachable", "connection closed",
                               "connection reset", "unreachable")):
         return "Cannot reach the server. Check the network connection and the port."
-    last = next((ln.strip() for ln in reversed(stderr.splitlines()) if ln.strip()), "")
-    return f"The server connection failed: {last}" if last else "The server connection failed."
+    return "The server connection failed."
 
 
 # ---------------------------------------------------------------------------
 # Processes
 # ---------------------------------------------------------------------------
-def _tool(name: str) -> str:
-    found = shutil.which(name)
-    if not found:
-        raise SshError(f"OpenSSH is not installed ({name} not found).")
-    return found
+def _tool(name: str) -> str | None:
+    return shutil.which(name)
 
 
 def _run(
@@ -258,7 +258,10 @@ def _run(
     stdin: str | None = None,
     env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    argv = [_tool(argv[0]), *argv[1:]]
+    executable = _tool(argv[0])
+    if not executable:
+        raise SshError(f"OpenSSH is not installed ({argv[0]} not found).")
+    argv = [executable, *argv[1:]]
     try:
         return subprocess.run(
             argv,
@@ -269,20 +272,79 @@ def _run(
             timeout=TIMEOUT,
             env=env if env is not None else system_env(),
         )
-    except subprocess.TimeoutExpired as exc:
-        raise SshError("The server did not answer in time.") from exc
-    except OSError as exc:
-        raise SshError(f"Could not run {Path(argv[0]).name}: {exc.strerror or exc}") from exc
+    except subprocess.TimeoutExpired:
+        raise SshError("The server did not answer in time.") from None
+    except OSError:
+        raise SshError(f"Could not run {Path(argv[0]).name}.") from None
 
 
 def _short_hostname() -> str:
     return socket.gethostname().split(".")[0] or "computer"
 
 
+def _openssh_comment(pem: bytes, comment: str | None = None) -> str | bytes:
+    """Read or set the comment in an unencrypted Ed25519 key. Cryptography writes it empty
+    and discards it on load, but ssh-keygen -y takes the comment from the private file."""
+    from paramiko import Message
+
+    header, *body, footer = pem.splitlines()
+    raw = base64.b64decode(b"".join(body))
+    envelope = Message(raw)
+    if envelope.get_bytes(15) != b"openssh-key-v1\0" or envelope.get_string() != b"none":
+        raise ValueError
+    envelope.get_string()  # KDF
+    envelope.get_string()  # KDF options
+    if envelope.get_int() != 1:
+        raise ValueError
+    envelope.get_string()  # public key
+    prefix = envelope.get_so_far()
+    private = Message(envelope.get_string())
+    private.get_bytes(8)  # two check integers
+    if private.get_string() != b"ssh-ed25519":
+        raise ValueError
+    private.get_string()  # public bytes
+    private.get_string()  # private bytes
+    if comment is None:
+        return private.get_string().decode()
+    data = private.get_so_far() + Message().add_string(comment).asbytes()
+    data += bytes(range(1, 1 + (-len(data) % 8)))
+    encoded = base64.encodebytes(prefix + Message().add_string(data).asbytes())
+    return header + b"\n" + encoded + footer + b"\n"
+
+
+def _python_key(key_file: Path, pub: Path) -> str:
+    from cryptography.hazmat.primitives import serialization as ser
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    creating = not key_file.exists()
+    try:
+        if creating:
+            key = Ed25519PrivateKey.generate()
+            comment = f"fotothiki@{_short_hostname()}"
+            pem = key.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.OpenSSH, ser.NoEncryption())
+            contents = _openssh_comment(pem, comment)
+            with os.fdopen(os.open(key_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as stream:
+                stream.write(contents)
+        else:
+            pem = key_file.read_bytes()
+            key = ser.load_ssh_private_key(pem, password=None)
+            comment = _openssh_comment(pem)
+        public = key.public_key().public_bytes(ser.Encoding.OpenSSH, ser.PublicFormat.OpenSSH)
+        line = f"{public.decode()} {comment}".rstrip()
+        if not pub.exists() or pub.read_bytes().strip() != line.encode():
+            pub.write_text(line + "\n", encoding="utf-8")
+        return line
+    except Exception:
+        raise SshError("Could not create the SSH key." if creating else "Could not read the SSH key.") from None
+
+
 def ensure_key(key_file: Path) -> str:
     """Create an ed25519 key without passphrase if missing; return the public key line."""
     pub = Path(str(key_file) + ".pub")
-    key_file.parent.mkdir(parents=True, exist_ok=True)
+    if not key_file.parent.exists():
+        key_file.parent.mkdir(parents=True, mode=0o700)  # private from the start; ssh-keygen makes the key 0600
+    if not _tool("ssh-keygen"):
+        return _python_key(key_file, pub)
     if not key_file.exists():
         proc = _run(
             ["ssh-keygen", "-t", "ed25519", "-N", "", "-C", f"fotothiki@{_short_hostname()}", "-q",
@@ -299,6 +361,16 @@ def ensure_key(key_file: Path) -> str:
 
 
 def _fingerprint(lines: list[str]) -> str:
+    if not _tool("ssh-keygen"):
+        from cryptography.hazmat.primitives.serialization import load_ssh_public_key
+
+        try:
+            _, kind, data, *_ = lines[0].split()
+            load_ssh_public_key(f"{kind} {data}".encode())
+            digest = hashlib.sha256(base64.b64decode(data, validate=True)).digest()
+            return "SHA256:" + base64.b64encode(digest).decode().rstrip("=")
+        except Exception:
+            raise SshError("Could not read the server's host key.") from None
     proc = _run(["ssh-keygen", "-l", "-f", "-"], stdin="\n".join(lines) + "\n")
     parts = proc.stdout.split()
     if proc.returncode != 0 or len(parts) < 2 or not parts[1].startswith("SHA256:"):
@@ -341,8 +413,74 @@ def _other_hosts(target: SshTarget) -> list[str]:
     return [ln for ln in old if ln.strip() and not _same_host(ln, label)]
 
 
+@contextmanager
+def _transport(target: SshTarget):
+    """Negotiate only the host key type we save. Never expose a library or server diagnostic."""
+    import paramiko
+
+    log = logging.getLogger("paramiko.fotothiki")
+    log.propagate = False
+    if not log.handlers:
+        log.addHandler(logging.NullHandler())
+    try:
+        with socket.create_connection((target.host, target.port), timeout=15) as sock:
+            with paramiko.Transport(sock) as transport:
+                transport.set_log_channel(log.name)
+                transport.get_security_options().key_types = ("ssh-ed25519",)
+                transport.banner_timeout = transport.handshake_timeout = 15
+                transport.auth_timeout = transport.channel_timeout = TIMEOUT
+                transport.start_client(timeout=15)
+                yield transport
+    except SshError:
+        raise
+    except paramiko.ssh_exception.IncompatiblePeer:
+        raise SshError("The server gave no host key.") from None
+    except socket.gaierror:
+        raise _fail("could not resolve") from None
+    except TimeoutError:
+        raise _fail("timed out") from None
+    except (ConnectionError, EOFError):
+        raise _fail("connection closed") from None
+    except Exception:
+        raise _fail("") from None
+
+
+@contextmanager
+def _session(target: SshTarget, password: str | None = None):
+    import paramiko
+
+    with _transport(target) as transport:
+        remote = transport.get_remote_server_key()
+        saved = _host_lines(target)
+        if not saved:
+            raise SshError("The server's identity has not been confirmed.")
+        if saved[0].split()[1:3] != [remote.get_name(), remote.get_base64()]:
+            raise _fail("host key verification failed")
+        try:
+            if password is None:
+                try:
+                    key = paramiko.Ed25519Key.from_private_key_file(str(target.key_file))
+                except Exception:
+                    raise SshError("Could not read the SSH key.") from None
+                transport.auth_publickey(target.user, key)
+            else:
+                transport.auth_password(target.user, password, fallback=False)
+            if not transport.is_authenticated():
+                raise paramiko.AuthenticationException()
+        except paramiko.AuthenticationException:
+            raise _fail("permission denied", password=password is not None) from None
+        with transport.open_sftp_client() as client:
+            client.get_channel().settimeout(TIMEOUT)
+            yield client
+
+
 def scan_host_key(target: SshTarget) -> HostKey:
     """Ask the server for its ed25519 host key. Saves nothing: the answer is unverified."""
+    if not _tool("ssh-keyscan"):
+        with _transport(target) as transport:
+            key = transport.get_remote_server_key()
+            line = f"{_host_label(target)} {key.get_name()} {key.get_base64()}"
+        return HostKey(line, _fingerprint([line]))
     proc = _run(["ssh-keyscan", "-T", "15", "-p", str(target.port), "-t", "ed25519", target.host])
     label = _host_label(target)
     found = [
@@ -432,23 +570,49 @@ def _sftp(
 def install_key(target: SshTarget, password: str) -> None:
     """Add our public key to the server's ``.ssh/authorized_keys``, keeping any other keys there."""
     public_key = ensure_key(target.key_file)
+    if not _tool("sftp"):
+        with _session(target, password) as client:
+            try:
+                client.stat(".ssh")
+            except FileNotFoundError:
+                client.mkdir(".ssh", mode=0o700)
+            client.chmod(".ssh", 0o700)
+            try:
+                with client.open(_AUTHORIZED_KEYS, "rb") as stream:
+                    existing = stream.read().decode("utf-8", "surrogateescape")
+            except FileNotFoundError:
+                existing = ""
+            merged = _merge_authorized_keys(existing, public_key)
+            if merged != existing:
+                # Append only. A failed write must never truncate someone else's keys.
+                addition = merged[len(existing):]
+                with client.open(_AUTHORIZED_KEYS, "ab") as stream:
+                    stream.write(addition.encode())
+            client.chmod(_AUTHORIZED_KEYS, 0o600)
+        return
     work = Path(tempfile.mkdtemp(prefix="fotothiki-keys-"))
     try:
         os.chmod(work, 0o700)
         local = work / "authorized_keys"
-        # Leading "-" ignores errors: the folder may exist already and the file may not exist yet.
+        # Leading "-" ignores errors only for mkdir (the folder may exist already). The download is not
+        # ignored: only "the file is not there" may start a fresh list, any other failure must stop here,
+        # or the upload below would replace keys we could not read.
         first = _sftp(
             target,
-            f"-mkdir .ssh\nchmod 700 .ssh\n-get {_AUTHORIZED_KEYS} {_q(local)}\n",
+            f"-mkdir .ssh\nchmod 700 .ssh\nget {_AUTHORIZED_KEYS} {_q(local)}\n",
             password=password,
         )
         if first.returncode != 0:
-            raise _fail(first.stderr, password=True)
-        existing = local.read_text(encoding="utf-8", errors="replace") if local.exists() else ""
+            low = first.stderr.lower()
+            if local.exists() or not ("not found" in low or "no such file" in low):
+                raise _fail(first.stderr, password=True)
+            existing = ""
+        else:
+            existing = local.read_text(encoding="utf-8", errors="surrogateescape") if local.exists() else ""
         merged = _merge_authorized_keys(existing, public_key)
         if merged == existing:
             return
-        local.write_text(merged, encoding="utf-8")
+        local.write_text(merged, encoding="utf-8", errors="surrogateescape")
         second = _sftp(
             target,
             f"put {_q(local)} {_AUTHORIZED_KEYS}\nchmod 600 {_AUTHORIZED_KEYS}\n",
@@ -462,6 +626,10 @@ def install_key(target: SshTarget, password: str) -> None:
 
 def test_connection(target: SshTarget) -> None:
     """Log in with the key only; raises SshError saying what is wrong."""
+    if not _tool("sftp"):
+        with _session(target) as client:
+            client.normalize(".")
+        return
     proc = _sftp(target, "pwd\n")
     if proc.returncode != 0:
         raise _fail(proc.stderr)
@@ -473,6 +641,12 @@ test_connection.__test__ = False  # type: ignore[attr-defined]
 
 def remote_listing(target: SshTarget, path: str = ".") -> list[str]:
     """Names inside a remote folder; empty if the folder does not exist."""
+    if not _tool("sftp"):
+        with _session(target) as client:
+            try:
+                return client.listdir(path)
+            except FileNotFoundError:
+                return []
     proc = _sftp(target, f"ls -1 {_q(path)}\n")
     if proc.returncode != 0:
         low = proc.stderr.lower()

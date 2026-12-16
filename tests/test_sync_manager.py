@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -565,6 +566,64 @@ def test_a_sync_that_dies_is_reported_and_not_recorded(qapp, tmp_path, worlds, c
     assert not world.config.pair(PAIR_DRIVE).first_done  # the first-sync question comes up again
 
 
+@pytest.mark.parametrize("notify", [True, False])
+def test_forced_preview_cannot_follow_a_different_drive_at_the_same_path(qapp, tmp_path, worlds, core, notify):
+    world = worlds(tmp_path, drive=True)
+    sync = world.sync
+    assert preview_for(qapp, sync, force=U.A)
+    # Same label, directory and even stat information. Only the volume UUID changed.
+    world.volumes[:] = [replace(world.volume, uuid="drive-uuid-2")]
+    if notify:
+        world.drives.refresh(sync=True)
+        assert sync.preview is None
+    sync.apply()  # the mount notification may still be pending
+    idle(qapp, sync)
+    assert not core.applied and not world.config.pair(PAIR_DRIVE).first_done
+    assert sync.preview is None
+
+
+def test_an_empty_comparison_is_not_recorded_after_a_silent_drive_swap(qapp, tmp_path, worlds, core):
+    world = worlds(tmp_path, drive=True)
+    ready_pair(world)
+    assert preview_for(qapp, world.sync)
+    world.volumes[:] = [replace(world.volume, uuid="drive-uuid-2")]
+    world.sync.apply()
+    idle(qapp, world.sync)
+    assert not world.config.pair(PAIR_DRIVE).last_summary and not core.applied
+
+
+def test_other_computer_comparison_also_checks_a_removable_local_library(qapp, tmp_path, worlds, core):
+    world = worlds(tmp_path, remote=True)
+    world.config.set_library(world.drive_lib, world.volumes)
+    assert preview_for(qapp, world.sync, PAIR_REMOTE, force=U.B)
+    world.volumes[:] = [replace(world.volume, uuid="drive-uuid-2")]
+    world.drives.refresh(sync=True)
+    assert world.sync.preview is None and not world.sync.apply()
+    assert not core.applied
+
+
+def test_reconnecting_the_drive_does_not_revive_a_discarded_comparison(qapp, tmp_path, worlds, core):
+    world = worlds(tmp_path, drive=True)
+    assert preview_for(qapp, world.sync, force=U.B)
+    world.unplug()
+    world.plug()
+    assert world.sync.preview is None and not world.sync.apply()
+    assert not core.applied
+
+
+@pytest.mark.parametrize("root", ["library", "drive_lib"])
+def test_replaced_folder_invalidates_even_an_empty_comparison(qapp, tmp_path, worlds, core, root):
+    world = worlds(tmp_path, drive=True)
+    ready_pair(world)
+    assert preview_for(qapp, world.sync)
+    folder = getattr(world, root)
+    folder.rename(folder.with_name("Original"))
+    folder.mkdir()
+    assert not world.sync.apply()
+    assert world.sync.preview is None and not world.config.pair(PAIR_DRIVE).last_summary
+    assert not core.applied
+
+
 def test_a_forced_first_sync_is_applied_even_when_nothing_differs_and_ends_with_first_done(qapp, tmp_path, worlds, core):
     world = worlds(tmp_path, drive=True)
     core.preview_result = U.Preview([], no_archive=True)
@@ -596,7 +655,8 @@ def test_an_empty_later_sync_is_marked_without_running_unison(qapp, tmp_path, wo
     preview_for(qapp, sync)
     finished = collect(sync.syncFinished)
     assert sync.apply()
-    assert sync.state == S.IDLE and not core.applied
+    idle(qapp, sync)
+    assert not core.applied
     assert finished[0].summary == "everything matched" and world.config.pair(PAIR_DRIVE).last_summary == "everything matched"
 
 
@@ -841,6 +901,7 @@ def test_real_unison_first_sync_then_a_later_sync_through_the_manager(qapp, tmp_
     data = preview_for(qapp, sync)
     assert data.nothing_to_do
     assert sync.apply()
+    idle(qapp, sync)
     assert world.config.pair(PAIR_DRIVE).last_summary == "everything matched"
 
 
@@ -879,3 +940,31 @@ def test_set_remote_needs_a_folder_when_none_is_saved(qapp, tmp_path, worlds, co
     wait_until(qapp, lambda: done)
     assert done[0] == (False, "Enter the folder that holds the photos on that computer.")
     assert world.config.remote.path == "" and not world.config.remote.configured
+
+
+# ---------------------------------------------------------------------------------------------
+# A library that storage sync keeps only in part (design section 14; #43)
+# ---------------------------------------------------------------------------------------------
+def test_a_library_kept_only_in_part_blocks_the_sync_also_when_nested(qapp, tmp_path, worlds, core):
+    world = worlds(tmp_path, drive=True)
+    sync = world.sync
+    assert sync.blocker(PAIR_DRIVE) == ""
+    for partial in (world.library, world.library / "2024", world.library.parent):
+        sync.partly_kept_library = lambda p=partial: p
+        assert "keeps only part" in sync.blocker(PAIR_DRIVE) and "keeps only part" in sync.blocker(PAIR_REMOTE)
+    sync.partly_kept_library = lambda: world.drive_lib  # the drive's library is the one kept in part
+    assert "keeps only part" in sync.blocker(PAIR_DRIVE)
+    sync.partly_kept_library = lambda: tmp_path / "elsewhere"
+    assert sync.blocker(PAIR_DRIVE) == ""
+    sync.partly_kept_library = lambda: (_ for _ in ()).throw(OSError("cannot tell"))
+    assert "keeps only part" in sync.blocker(PAIR_DRIVE)  # cannot tell: it does not run
+
+
+def test_apply_is_refused_when_the_library_became_partial_after_the_comparison(qapp, tmp_path, worlds, core):
+    world = worlds(tmp_path, drive=True)
+    ready_pair(world)
+    core.preview_result = U.Preview([item("x.ARW", "new", "absent")])
+    sync = world.sync
+    preview_for(qapp, sync)
+    sync.partly_kept_library = lambda: world.library
+    assert not sync.apply() and not core.applied

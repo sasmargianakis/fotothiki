@@ -253,3 +253,117 @@ def test_remove_button_in_the_grid_opens_single_view_removing(qapp, state, tmp_p
     window.right_rail.button("remove").click()
     assert state.view_mode == "single" and state.remove_mode and state.current_photo == photo
     assert shown(window.remove_panel, window)
+
+
+def test_send_then_quit_stays_open_when_the_send_failed(qapp, state, monkeypatch):
+    """"Send them, then quit" closes only after a sync that went through; offline, the window stays (#51)."""
+    from fotothiki import storagesync as S
+    from fotothiki.ui.storage_page import QuitDialog
+
+    window = MainWindow(state)
+    window.show()
+    storage = window.storage
+    waiting = [3]
+    monkeypatch.setattr(storage, "unsent", lambda: waiting[0])
+    monkeypatch.setattr(storage, "status", lambda: S.Status(state=S.SYNCING))
+    started = []
+    monkeypatch.setattr(storage, "sync_now", lambda: started.append(1) or True)
+    asked = []
+
+    class Choose:
+        choice = QuitDialog.SEND
+
+        def exec(self):
+            asked.append(1)
+
+        def deleteLater(self):
+            pass
+
+    monkeypatch.setattr(window, "make_quit_dialog", lambda _n: Choose())
+    window.close()
+    assert started and asked == [1] and window.isVisible()
+    storage.syncFinished.emit(S.Outcome(ok=False, text="The storage cannot be reached."))
+    qapp.processEvents()
+    assert window.isVisible() and not window._sending_then_quit  # not sent: nothing closes
+
+    # Quitting again asks again; this time the send works and the window closes.
+    window.close()
+    assert asked == [1, 1] and window.isVisible()
+    storage.syncFinished.emit(S.Outcome(ok=True, text="3 sent"))
+    qapp.processEvents()
+    assert not window.isVisible()
+
+
+def test_send_then_quit_does_not_lock_the_window_when_no_sync_could_start(qapp, state, monkeypatch):
+    from fotothiki import storagesync as S
+    from fotothiki.ui.storage_page import QuitDialog
+
+    window = MainWindow(state)
+    window.show()
+    storage = window.storage
+    monkeypatch.setattr(storage, "unsent", lambda: 2)
+    monkeypatch.setattr(storage, "status", lambda: S.Status(state=S.IDLE))
+    monkeypatch.setattr(storage, "sync_now", lambda: False)
+    choices = [QuitDialog.SEND, QuitDialog.QUIT]
+
+    class Choose:
+        def __init__(self):
+            self.choice = choices.pop(0)
+
+        def exec(self):
+            pass
+
+        def deleteLater(self):
+            pass
+
+    monkeypatch.setattr(window, "make_quit_dialog", lambda _n: Choose())
+    window.close()
+    assert window.isVisible() and not window._sending_then_quit
+    window.close()  # asked again, and "Quit, send them next time" closes
+    assert not window.isVisible()
+
+
+def test_a_sync_that_changed_files_reloads_the_open_photos_settings(qapp, state, tmp_path):
+    """#25: the open photo stays open across a sync's refresh, and its editor takes what the sync brought."""
+    from fotothiki.core import sidecar
+    from fotothiki.core.crop import CropSettings
+    from fotothiki.core.develop import EditSettings
+
+    window, photo = window_with_photo(qapp, state, tmp_path)
+    state.open_photo(photo)
+    assert window.session.photo == photo
+    sidecar.save_edits(photo, EditSettings(crop=CropSettings(turns=1)))
+    window.sync.pathsChanged.emit([str(sidecar.sidecar_path(photo))])
+    assert window.session.settings.crop == CropSettings(turns=1)
+
+
+def test_send_then_quit_stops_waiting_when_the_sync_ended_without_an_outcome(qapp, state, monkeypatch):
+    """Another sync of this device held the data: no outcome comes, and the window does not wait for ever."""
+    from fotothiki.ui.storage_page import QuitDialog
+
+    window = MainWindow(state)
+    window.show()
+    storage = window.storage
+    monkeypatch.setattr(storage, "unsent", lambda: 2)
+    wanted = [True]
+    monkeypatch.setattr(storage, "sync_wanted", lambda: wanted[0])
+    monkeypatch.setattr(storage, "sync_now", lambda: True)
+
+    class Choose:
+        choice = QuitDialog.SEND
+
+        def exec(self):
+            pass
+
+        def deleteLater(self):
+            pass
+
+    monkeypatch.setattr(window, "make_quit_dialog", lambda _n: Choose())
+    window.close()
+    storage.changed.emit()  # it started
+    qapp.processEvents()
+    assert window._sending_then_quit and window.isVisible()
+    wanted[0] = False
+    storage.changed.emit()  # it ended, silently
+    qapp.processEvents()
+    assert not window._sending_then_quit and window.isVisible()

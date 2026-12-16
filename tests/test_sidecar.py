@@ -140,3 +140,70 @@ def test_lens_is_saved_and_a_default_lens_adds_nothing(tmp_path):
     assert sidecar.settings_token(lensed) != token
     sidecar.save_edits(p, EditSettings(lens=LensSettings(on=True)))  # only the lens: still a sidecar
     assert sidecar.sidecar_path(p).exists()
+
+
+# ---- a sidecar that cannot be read is never written over (review #10) ------------------------------------
+def _written(tmp_path):
+    p = photo(tmp_path)
+    sidecar.save_edits(p, EditSettings(exposure=0.5))
+    sidecar.save_tags(p, ["holiday"])
+    return p, sidecar.sidecar_path(p)
+
+
+def test_a_damaged_sidecar_is_not_written_over(tmp_path):
+    p, path = _written(tmp_path)
+    path.write_text('{"version": 1, "edits": {"exposure": 0.5', encoding="utf-8")  # cut off
+    damaged = path.read_bytes()
+    for save in (lambda: sidecar.save_tags(p, ["x"]), lambda: sidecar.save_faces(p, [{"name": "A"}]),
+                 lambda: sidecar.save_edits(p, EditSettings(contrast=5)), lambda: sidecar.save_edits(p, EditSettings())):
+        with pytest.raises(sidecar.SidecarError):
+            save()
+    assert path.read_bytes() == damaged
+    assert isinstance(sidecar.SidecarError(0, "x"), OSError)  # callers that handle a failed save handle it
+
+
+def test_a_sidecar_that_is_not_an_object_is_not_written_over(tmp_path):
+    p, path = _written(tmp_path)
+    path.write_text("[1, 2]", encoding="utf-8")
+    with pytest.raises(sidecar.SidecarError):
+        sidecar.save_tags(p, ["x"])
+    assert path.read_text(encoding="utf-8") == "[1, 2]"
+
+
+@pytest.mark.skipif(sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+                    reason="needs file permissions that bind the user")
+def test_an_unreadable_sidecar_is_not_written_over(tmp_path):
+    p, path = _written(tmp_path)
+    before = path.read_bytes()
+    path.chmod(0)
+    try:
+        with pytest.raises(sidecar.SidecarError):
+            sidecar.save_tags(p, ["x"])
+        with pytest.raises(sidecar.SidecarError):
+            sidecar.save_edits(p, EditSettings())  # a default save must not unlink it either
+    finally:
+        path.chmod(0o644)
+    assert path.read_bytes() == before
+
+
+def test_a_missing_sidecar_is_no_settings(tmp_path):
+    p = photo(tmp_path)
+    sidecar.save_tags(p, ["a"])
+    assert sidecar.load_tags(p) == ["a"]
+
+
+def test_a_save_keeps_the_keys_it_does_not_own(tmp_path):
+    p, path = _written(tmp_path)
+    data = json.loads(path.read_text())
+    data["rating"] = 4
+    data["version"] = 7
+    path.write_text(json.dumps(data), encoding="utf-8")
+    sidecar.save_tags(p, ["a", "b"])
+    sidecar.save_edits(p, EditSettings(contrast=3))
+    sidecar.save_faces(p, [{"name": "A"}])
+    after = json.loads(path.read_text())
+    assert after["rating"] == 4 and after["version"] == 7 and after["tags"] == ["a", "b"]
+    sidecar.save_edits(p, EditSettings())
+    sidecar.save_tags(p, [])
+    sidecar.save_faces(p, [])
+    assert json.loads(path.read_text()) == {"version": 7, "rating": 4}  # still holds something of the owner's

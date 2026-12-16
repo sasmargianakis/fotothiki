@@ -51,6 +51,7 @@ from PySide6.QtWidgets import (
 
 from .. import theme
 from ..catalog import PhotoCatalog
+from ..core import cloud
 from ..core.library import PhotoInfo
 from ..core.sidecar import load_edits
 from ..core.thumbnails import ensure_thumbnail
@@ -326,6 +327,8 @@ class PhotoDelegate(QStyledItemDelegate):
         metrics = QFontMetrics(self._font)
         # a person's photos show the folder each one is in where the format would be
         right_text = photo.path.parent.name if self.listing_mode() else photo.format
+        if cloud.is_cloud(photo.path):
+            right_text = "\u2601 " + right_text  # on the storage only: shown from its preview
         fmt_w = metrics.horizontalAdvance(right_text)
         if self.listing_mode() and fmt_w > label.width() // 2:
             fmt_w = label.width() // 2

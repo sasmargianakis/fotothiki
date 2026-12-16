@@ -1,6 +1,7 @@
 # Installing Fotothiki
 
-Supported: Linux on x86_64 (primary) and macOS on Apple Silicon. Windows is not supported yet.
+Supported: Linux on x86_64 (primary), macOS on Apple Silicon and Android 10 or newer on 64-bit ARM phones.
+Windows is not supported yet.
 Release files are on `https://github.com/sasmargianakis/fotothiki/releases`. Each release has a `SHA256SUMS` file;
 check your download against it:
 
@@ -137,6 +138,25 @@ The wording and place of these dialogs change between macOS versions. If yours d
 
 To install with pip on a Mac instead, use a Python 3.13 or 3.14 that you installed yourself (for example
 from python.org or Homebrew), then follow the pipx steps above and run `fotothiki --fetch-models`.
+
+## Android
+
+The phone app is an APK file on the release page. It is not on Google Play. It needs Android 10 or newer and
+a 64-bit ARM phone (nearly every phone sold since 2017).
+
+1. On the phone, download `Fotothiki-<version>-android-arm64.apk` from the release page.
+2. Open the downloaded file. Android asks once whether your browser or file manager may install apps; allow
+   it for this install, then choose **Install**.
+3. Open Fotothiki. It asks where the library should live. `Pictures/Fotothiki` needs Android's
+   **All files access**; other gallery apps then see the photos, and they stay if you remove the app. If you
+   keep the library inside the app instead, **removing the app removes those photos, edits and tags**.
+
+To check the file before installing, compare it with `SHA256SUMS`, or check its signature with Android's
+`apksigner verify --print-certs`. The certificate's SHA-256 fingerprint is
+`01:F1:58:A1:FA:CE:E0:6A:0E:3D:E6:61:0A:0D:85:6B:E7:E0:00:BB:54:E3:6E:EF:44:88:85:3E:C7:6C:13:F9`.
+
+A newer version installs over the older one and keeps the library and settings. To join the phone to a
+storage your computers use, see the [Storage sync guide](guide/storage-sync.md).
 
 ## Optional tools
 

@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from PySide6.QtWidgets import QLabel
 from backup_support import collect, live, make_manager, make_photos, managers, snap, stamp, stub_connected  # noqa: F401
 from backup_support import ready_repo, template_repo, existing_repo  # noqa: F401
 from conftest import wait_until
@@ -171,6 +172,8 @@ def test_not_connected_page(make_manager, make_page, monkeypatch):
     page = make_page(m)
     page.refresh()
     assert page.connect_button is not None and page.settings_button is None
+    texts = [label.text() for label in page.findChildren(QLabel)]
+    assert "No backup storage connected" in texts  # "the storage" alone is storage sync's
     assert not page.start_button.isEnabled() and "Connect" in page.start_button.toolTip()
     assert not page.history_card.isVisibleTo(page) and not page.progress_card.isVisibleTo(page)
     assert not page.restic_card.isVisibleTo(page) and not page.result_box.isVisibleTo(page)

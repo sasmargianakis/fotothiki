@@ -6,8 +6,9 @@ There is no hosted CI: run the tests on your own Mac and Linux machines before a
 ## 1. Prepare
 
 1. Work on a clean checkout of the commit to release: `git status` shows nothing.
-2. Set the version in `src/fotothiki/__init__.py` (the single source: the wheel, both build scripts and the
-   PyInstaller spec read it). Update `CHANGELOG.md`.
+2. Set the version in `src/fotothiki/__init__.py` (the build scripts and the PyInstaller spec read it), in
+   `pyproject.toml` (a test checks they agree) and as `versionName` and `versionCode` in
+   `mobile/app/android/app/build.gradle.kts`. Update `CHANGELOG.md`.
 3. Run the tests: `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` (the face-model tests are
    skipped unless the models are present: run `.venv/bin/python scripts/fetch_models.py` first to include them).
 4. Commit, tag: `git tag -s v<version>` (or `-a`), push the tag **[owner]**.
@@ -21,6 +22,7 @@ Artifacts and their names:
 | `fotothiki-<version>-py3-none-any.whl`, `fotothiki-<version>.tar.gz` | `python -m build` | any machine |
 | `Fotothiki-<version>-x86_64.AppImage` | `packaging/linux/build_appimage.sh` | Linux x86_64, old glibc (below) |
 | `Fotothiki-<version>-macOS-arm64.zip` (contains `Fotothiki.app`) | `packaging/macos/build_app.sh` | a Mac with Apple Silicon |
+| `Fotothiki-<version>-android-arm64.apk` | `mobile/app/build.sh -Pabis=arm64-v8a assembleRelease`, then copy `app-arm64-v8a-release.apk` under this name | the Linux machine that holds the signing key |
 | `SHA256SUMS` | each build script adds only its own lines | next to the artifacts |
 
 Python packages in the app bundles are pinned in `packaging/constraints.txt` (both scripts install with
@@ -145,3 +147,5 @@ PyPI never allows replacing a version: a mistake means a new version number.
 
 Attach `qt-everywhere-src-<version>.tar.xz`, `pyside-setup-everywhere-src-<version>.tar.xz` and
 `LibRaw-<version>.tar.gz` (the versions in `THIRD-PARTY-NOTICES.md`) to every release, next to the app bundles.
+With the APK also `paramiko-<version>.tar.gz` (LGPL), and check the "Android app" table of
+`THIRD-PARTY-NOTICES.md` against `mobile/app/android/app/build/python/pip/release/common/*.dist-info`.

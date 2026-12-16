@@ -179,6 +179,55 @@ def test_file_modified_after_it_was_copied_stays_behind(tmp_path, monkeypatch):
     assert tree(tmp_path / "b" / "a") == {"1.jpg": b"one", "2.jpg": b"two"}
 
 
+@pytest.mark.parametrize("when", ["during", "after", "in_place"])
+def test_same_size_save_with_original_date_survives_a_folder_move(tmp_path, monkeypatch, when):
+    cross_device(monkeypatch)
+    photo = touch(tmp_path / "source" / "x.jpg", b"one")
+    target = tmp_path / "dest" / "source"
+    target.parent.mkdir()
+    mtime = photo.stat().st_mtime_ns
+
+    def save(*_):
+        edited = photo if when == "in_place" else tmp_path / "edited.jpg"
+        edited.write_bytes(b"two")
+        os.utime(edited, ns=(mtime, mtime))
+        if edited != photo:
+            os.replace(edited, photo)
+
+    if when == "during":
+        copy = folders.shutil.copy2
+
+        def copy_then_save(src, dst):
+            copy(src, dst)
+            save()
+
+        monkeypatch.setattr(folders.shutil, "copy2", copy_then_save)
+    result = move_folder(photo.parent, target, progress=None if when == "during" else save)
+    assert photo.read_bytes() == b"two"
+    if when == "during":
+        assert not result.moved and result.error and not target.exists()
+    else:
+        assert result.moved and result.left_behind
+        assert (target / photo.name).read_bytes() == b"one"
+
+
+def test_folder_cleanup_keeps_source_if_published_bytes_differ(tmp_path, monkeypatch):
+    cross_device(monkeypatch)
+    photo = touch(tmp_path / "source" / "x.jpg", b"one")
+    target = tmp_path / "dest" / "source"
+    target.parent.mkdir()
+    publish = os.rename
+
+    def publish_then_edit(src, dst):
+        publish(src, dst)
+        (target / photo.name).write_bytes(b"two")
+
+    monkeypatch.setattr(folders.os, "rename", publish_then_edit)
+    result = move_folder(photo.parent, target)
+    assert result.moved and result.left_behind
+    assert photo.read_bytes() == b"one" and (target / photo.name).read_bytes() == b"two"
+
+
 def test_a_folder_already_named_like_the_staging_one_is_never_touched(tmp_path, monkeypatch):
     cross_device(monkeypatch)
     touch(tmp_path / "a" / "x.jpg", b"x")
@@ -217,6 +266,78 @@ def test_an_unreadable_subfolder_fails_the_move(tmp_path, monkeypatch):
     assert not result.moved and result.error
     assert tree(tmp_path / "a") == {"1.jpg": b"1", "locked/2.jpg": b"2"}
     assert list((tmp_path / "b").iterdir()) == []
+
+
+def test_cross_drive_move_refuses_a_linked_root_without_touching_its_collection(tmp_path, monkeypatch):
+    cross_device(monkeypatch)
+    collection = tmp_path / "collection"
+    touch(collection / "day" / "x.ARW", b"raw")
+    touch(collection / "day" / "x.jpg", b"jpeg")
+    touch(collection / "day" / ".fotothiki" / "x.jpg.json", b"edits")
+    before = tree(collection)
+    link = tmp_path / "Trips"
+    link.symlink_to(collection)
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    seen = []
+    result = move_folder(link, dest / link.name, progress=lambda d, t: seen.append(d))
+    assert tree(collection) == before
+    assert link.is_symlink() and link.samefile(collection)
+    assert not result.moved and "symbolic link" in result.error
+    assert seen == [] and list(dest.iterdir()) == []
+
+
+def test_folder_progress_does_not_count_through_a_linked_root(tmp_path):
+    touch(tmp_path / "collection" / "x.jpg")
+    link = tmp_path / "Trips"
+    link.symlink_to(tmp_path / "collection")
+    assert folders.count_files(link) == 0
+
+
+@pytest.mark.parametrize("as_link", [True, False])
+def test_source_replaced_at_publication_is_left_alone(tmp_path, monkeypatch, as_link):
+    cross_device(monkeypatch)
+    source = tmp_path / "Trips"
+    old = tmp_path / "old"
+    other = tmp_path / "other" if as_link else source
+    target = tmp_path / "dest" / "Trips"
+    target.parent.mkdir()
+    original = touch(source / "x.jpg", b"one")
+    mtime = original.stat().st_mtime_ns
+    publish = os.rename
+
+    def replace_root(a, b):
+        publish(a, b)
+        os.replace(source, old)
+        replacement = touch(other / "x.jpg", b"two")
+        os.utime(replacement, ns=(mtime, mtime))
+        if as_link:
+            source.symlink_to(other)
+
+    monkeypatch.setattr(folders.os, "rename", replace_root)
+    result = move_folder(source, target)
+    assert result.moved and result.left_behind
+    assert tree(other) == {"x.jpg": b"two"}
+    assert tree(old) == tree(target) == {"x.jpg": b"one"}
+
+
+def test_cleanup_does_not_follow_a_subfolder_replaced_by_a_link(tmp_path, monkeypatch):
+    cross_device(monkeypatch)
+    source = tmp_path / "Trips"
+    target = tmp_path / "dest" / "Trips"
+    target.parent.mkdir()
+    photo = touch(source / "day" / "x.jpg", b"one")
+    other = touch(tmp_path / "other" / "x.jpg", b"two")
+    os.utime(other, ns=(photo.stat().st_mtime_ns,) * 2)
+
+    def replace_day(done, total):
+        os.replace(source / "day", tmp_path / "old")
+        (source / "day").symlink_to(other.parent)
+
+    result = move_folder(source, target, progress=replace_day)
+    assert result.moved and result.left_behind
+    assert (source / "day").is_symlink() and other.read_bytes() == b"two"
+    assert (target / "day" / "x.jpg").read_bytes() == b"one"
 
 
 def test_symlinks_arrive_as_symlinks(tmp_path, monkeypatch):
@@ -278,3 +399,87 @@ def test_backup_marks_follow_a_moved_folder(tmp_path):
     assert [r.path for r in cfg.excluded] == [lib / "Archive" / "Trips" / "junk"]
     assert cfg.stats == {str(lib / "Archive" / "Trips"): FolderStats(files=3)}
     assert not cfg.remap(lib / "Nothing", lib / "Else")
+
+
+# ---- review #6: names that one drive counts as the same are never folded into one -----------------------------
+def fold_names(monkeypatch):
+    """The destination drive counts some different names as one. Real ones are capital/small letters (exFAT) and
+    accents (a normalising drive); the test host may be such a drive itself and then cannot hold both source
+    names, so the folding here is made up: "_" and "-" are the same character."""
+    real_create, real_mkdir = folders._create_new, folders._make_dir
+
+    def fold(name):
+        return name.lower().replace("_", "-")
+
+    def taken(path):
+        return any(fold(q.name) == fold(path.name) for q in path.parent.iterdir())
+
+    def create(path):
+        if taken(path):
+            raise FileExistsError(path)
+        return real_create(path)
+
+    def mkdir(path):
+        if taken(path):
+            raise FileExistsError(path)
+        real_mkdir(path)
+
+    monkeypatch.setattr(folders, "_create_new", create)
+    monkeypatch.setattr(folders, "_make_dir", mkdir)
+
+
+def test_two_names_one_drive_calls_the_same_stop_the_move_and_nothing_is_lost(tmp_path, monkeypatch):
+    cross_device(monkeypatch)
+    fold_names(monkeypatch)
+    touch(tmp_path / "a" / "IMG-1.jpg", b"one")
+    touch(tmp_path / "a" / "IMG_1.jpg", b"two")
+    (tmp_path / "b").mkdir()
+    before = tree(tmp_path / "a")
+    result = move_folder(tmp_path / "a", tmp_path / "b" / "a")
+    assert not result.moved and "same name" in result.error
+    assert tree(tmp_path / "a") == before  # both still at the source, with their own bytes
+    assert list((tmp_path / "b").iterdir()) == []  # and no half-made copy
+
+
+def test_two_folders_one_drive_calls_the_same_stop_the_move(tmp_path, monkeypatch):
+    cross_device(monkeypatch)
+    fold_names(monkeypatch)
+    touch(tmp_path / "a" / "Trip-1" / "1.jpg", b"1")
+    touch(tmp_path / "a" / "Trip_1" / "2.jpg", b"2")
+    (tmp_path / "b").mkdir()
+    result = move_folder(tmp_path / "a", tmp_path / "b" / "a")
+    assert not result.moved and result.error
+    assert sorted(tree(tmp_path / "a")) == ["Trip-1/1.jpg", "Trip_1/2.jpg"]
+    assert list((tmp_path / "b").iterdir()) == []
+
+
+def test_a_real_case_clash_is_caught_on_a_drive_that_folds_case(tmp_path, monkeypatch):
+    cross_device(monkeypatch)
+    touch(tmp_path / "a" / "IMG.jpg", b"upper")
+    touch(tmp_path / "a" / "img.jpg", b"lower")
+    if len(list((tmp_path / "a").iterdir())) < 2:
+        pytest.skip("this test drive folds case itself, so the source cannot hold both names")
+    (tmp_path / "b").mkdir()
+    before = tree(tmp_path / "a")
+    result = move_folder(tmp_path / "a", tmp_path / "b" / "a")
+    if tree(tmp_path / "a") == before:  # a case-insensitive destination: refused
+        assert not result.moved and (tmp_path / "b" / "a").exists() is False
+    else:
+        assert result.moved and tree(tmp_path / "b" / "a") == before  # a case-sensitive one keeps both
+
+
+def test_a_copy_that_lost_a_file_is_not_trusted(tmp_path, monkeypatch):
+    cross_device(monkeypatch)
+    for name in ("1.jpg", "2.jpg"):
+        touch(tmp_path / "a" / name, b"x")
+    (tmp_path / "b").mkdir()
+    real = folders._verify_one_to_one
+
+    def lose_one(part, manifest):
+        (part / "2.jpg").unlink()  # something swallowed it
+        real(part, manifest)
+
+    monkeypatch.setattr(folders, "_verify_one_to_one", lose_one)
+    result = move_folder(tmp_path / "a", tmp_path / "b" / "a")
+    assert not result.moved and result.error
+    assert sorted(tree(tmp_path / "a")) == ["1.jpg", "2.jpg"] and list((tmp_path / "b").iterdir()) == []

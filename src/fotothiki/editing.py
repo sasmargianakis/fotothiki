@@ -26,7 +26,7 @@ Spots
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import fields, replace
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -43,6 +43,7 @@ from .core.retouch import Spot
 
 SAVE_DELAY_MS = 400
 READ_ONLY_MESSAGE = "Can't save edits in this folder (read-only)"
+UNREADABLE_MESSAGE = "Can't save edits: this photo's saved settings can't be read, so they are left as they are"
 _MEASURE_PX = 1800  # Auto and Auto straighten look at a picture decimated to about this long side
 
 
@@ -61,6 +62,7 @@ class EditSession(QObject):
         self.persist = persist  # False: keep edits in memory only (screenshot runs)
         self._photo: Path | None = None
         self._settings = EditSettings()
+        self._base: EditSettings | None = None  # the current photo's settings as last read from or written to disk
         self._dirty = False
         self._source: Source | None = None
         self._corrected: tuple | None = None  # (source, lens, focal35, corrected Source): see corrected_source()
@@ -99,6 +101,7 @@ class EditSession(QObject):
         self._free_locked = False
         self._selected_spot = None
         self._settings = self._saved_settings(path) if path is not None else EditSettings()
+        self._base = _on_disk(path) if path is not None else None
         self.sourceChanged.emit()
         self.settingsChanged.emit(self._settings)
         if self.crop_locked != locked_before:
@@ -429,23 +432,50 @@ class EditSession(QObject):
 
     # ---- saving -------------------------------------------------------------------
     def flush(self) -> None:
-        """Write pending edits now."""
+        """Write pending edits now, on top of whatever a sync brought meanwhile (``reload``)."""
         self._timer.stop()
         if not self._dirty or self._photo is None:
             return
+        self.reload()
         self._dirty = False
-        self._write(self._photo, self._settings)
+        if self._write(self._photo, self._settings):
+            self._base = self._settings
+
+    def reload(self) -> None:
+        """The current photo's settings file may have changed underneath (a sync brought another device's edit).
+        With nothing unsaved the session simply takes what is on disk; with unsaved changes, each setting the
+        owner changed here keeps the owner's value and every other one takes the new one from disk, so neither
+        edit is lost. A file that cannot be read is left out of this (nothing is taken from it)."""
+        path = self._photo
+        if path is None or path in self._unsaved or self._base is None:
+            return
+        disk = _on_disk(path)
+        if disk is None or disk == self._base:
+            return
+        mine, base = self._settings, self._base
+        if self._dirty:
+            merged = replace(disk, **{f.name: getattr(mine, f.name) for f in fields(EditSettings)
+                                      if getattr(mine, f.name) != getattr(base, f.name)})
+        else:
+            merged = disk
+        self._base = disk
+        if merged != mine:
+            self._settings = merged
+            self._selected_spot = None if merged.spots != mine.spots else self._selected_spot
+            self.settingsChanged.emit(merged)
+            self.retouchChanged.emit()
 
     def _write(self, path: Path, settings: EditSettings) -> bool:
         if not self.persist:
             return False
         try:
             sidecar.save_edits(path, settings)
-        except OSError:
+        except OSError as exc:
             self._unsaved[path] = settings
             if path not in self._notified:
                 self._notified.add(path)
-                self.saveFailed.emit(READ_ONLY_MESSAGE)
+                # a settings file that cannot be read is left as it is, whatever the folder allows
+                self.saveFailed.emit(UNREADABLE_MESSAGE if isinstance(exc, sidecar.SidecarError) else READ_ONLY_MESSAGE)
             return False
         self._unsaved.pop(path, None)
         self.editsSaved.emit(path)
@@ -495,6 +525,17 @@ class EditSession(QObject):
                 self.flush()
             else:
                 self._write(path, self._saved_settings(path).with_look(self._clipboard))
+
+
+def _on_disk(photo: Path) -> EditSettings | None:
+    """The edits in the photo's settings file as they are now; default settings when there is no file; None when
+    it is there but cannot be read (then nothing is taken from it)."""
+    try:
+        data = sidecar._read_strict(photo)
+    except OSError:
+        return None
+    edits = data.get("edits")
+    return EditSettings.from_dict(edits) if isinstance(edits, dict) else EditSettings()
 
 
 def _small_srgb(linear: np.ndarray, long_side: int = 1800) -> np.ndarray:

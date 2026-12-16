@@ -12,6 +12,7 @@ import hashlib
 import itertools
 import threading
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,7 @@ from .core.galleries import GalleryConfig, Record
 from .core.galleryclient import GalleryClient, GalleryError, normalize_address
 from .core.paths import cache_dir
 from .relay_guard import RelayGuard
+from .originals import Batch, Originals, left_out
 from .core.share import ShareRequest, ShareResult, ShareRun
 
 SHUTDOWN_WAIT = 20.0
@@ -69,6 +71,10 @@ class GalleryManager(QObject):
         self._threads: list[threading.Thread] = []
         self._serial = itertools.count(1)
         self._job_serial = 0
+        self.originals: Originals | None = None
+        self._batch: Batch | None = None
+        self.bringing = ""
+        self._missing: dict[Path, str] = {}
         self._job: ShareRun | None = None
         self._state = IDLE
         self._result: ShareResult | None = None
@@ -318,19 +324,58 @@ class GalleryManager(QObject):
         if self._state == RUNNING or not request.photos or not self.configured:
             return False
         self._request = request
-        self._result = None
         self._progress = (0, len(request.photos), 0, 0)
-        self._job = ShareRun(self.client(), self.record, request, progress=lambda *a: self._emit("progress", *a),
-                             today=self.today)
-        self._begin()
+        self._job = None
+        self._missing = {}
+        self._prepare_originals()
         return True
+
+    def _prepare_originals(self) -> None:
+        self._result = None
+        self._state = RUNNING
+        if self.originals is None:
+            self._ready({})
+        else:
+            assert self._request is not None
+            if self._job is None:
+                paths = [p.path for p in self._request.photos]
+            else:
+                finished = self._job.done | {path for path, _ in self._job.failed}
+                paths = [path for path in self._job.paths if path not in finished]
+            self._batch = Batch(paths, self._bringing, self._ready)
+            self.originals.start(self._batch)
+            if self._batch is not None:
+                self.jobChanged.emit()
+
+    def _bringing(self, text: str) -> None:
+        self.bringing = text
+        self.progressChanged.emit(*self._progress)
+
+    def _ready(self, missing: dict[Path, str]) -> None:
+        self._batch = None
+        self.bringing = ""
+        self._missing.update(missing)
+        assert self._request is not None
+        request = replace(self._request, photos=[p for p in self._request.photos if p.path not in self._missing])
+        if not request.photos:
+            self._result = ShareResult(state=share.FAILED, message=left_out(self._missing),
+                                       failed=list(self._missing.items()), total=len(self._missing))
+            self._state = FINISHED
+            self.jobChanged.emit()
+            return
+        if self._job is None:
+            self._job = ShareRun(self.client(), self.record, request, progress=lambda *a: self._emit("progress", *a),
+                                 today=self.today)
+        else:
+            # Keep the gallery, assigned names and completed uploads across Try again.
+            self._job.request = request
+        self._begin()
 
     def resume(self) -> bool:
         """Carry on a stopped job: the server is asked which photos are whole, and only the rest is sent."""
         if self._state != FINISHED or self._job is None or self._result is None or self._result.state != share.STOPPED:
             return False
-        self._result = None
-        self._begin()
+        self._prepare_originals()
         return True
 
     def _begin(self) -> None:
@@ -350,7 +395,13 @@ class GalleryManager(QObject):
 
     def cancel(self) -> None:
         """Stop after the request that is on its way."""
-        if self._state == RUNNING and self._job is not None:
+        if self._batch is not None:
+            self._batch.cancelled = True
+            self._batch = None
+            self.bringing = ""
+            self._state = IDLE
+            self.jobChanged.emit()
+        elif self._state == RUNNING and self._job is not None:
             self._job.cancel()
 
     def _on_progress(self, done: int, total: int, bytes_done: int, bytes_total: int) -> None:
@@ -361,6 +412,10 @@ class GalleryManager(QObject):
     def _on_finished(self, serial: int, result: ShareResult) -> None:
         if serial != self._job_serial:
             return
+        if self._missing:
+            result.total += len(self._missing)
+            result.failed.extend(self._missing.items())
+            result.message = (result.message + " " + left_out(self._missing)).strip()
         self._result = result
         if result.state == share.CANCELLED:
             self._state, self._job = IDLE, None
@@ -387,6 +442,8 @@ class GalleryManager(QObject):
     def shutdown(self) -> None:
         """Stop emitting, stop the job and wait for the worker threads (safe to call twice)."""
         self._guard.close()
+        if self._batch is not None:
+            self._batch.cancelled = True
         if self._job is not None and self._state == RUNNING:
             self._job.cancel()
         for thread in list(self._threads):

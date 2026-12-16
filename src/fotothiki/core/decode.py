@@ -9,7 +9,7 @@ import numpy as np
 import rawpy
 from PIL import Image, ImageOps
 
-from . import largedng
+from . import cloud, largedng
 from .library import is_raw
 
 
@@ -71,9 +71,21 @@ def _load_large_dng(path: Path, layout: largedng.Layout, half_size: bool) -> Sou
     return Source(np.ascontiguousarray(linear), True, full, factor)
 
 
-def load_source(path: Path, half_size: bool = False) -> Source:
-    """Read ``path``. ``half_size`` gives a RAW at half resolution, roughly ten times faster."""
+def load_source(path: Path, half_size: bool = False, *, allow_preview: bool = True) -> Source:
+    """Read ``path``. ``half_size`` gives a RAW at half resolution, roughly ten times faster. A photo whose
+    original is on the storage only is read from the original brought for use, else from its preview
+    (``core/cloud.py``). Export and sharing require an original even if the cache changes while they run."""
     path = Path(path)
+    elsewhere = cloud.source_of(path)
+    if elsewhere is not None:
+        kind, file = elsewhere
+        if kind == "preview":
+            if not allow_preview:
+                raise ValueError(f"{path.name} is on the storage only.")
+            from . import preview  # preview imports this module
+
+            return preview.read(file)
+        path = file
     if is_raw(path):
         try:
             with rawpy.imread(str(path)) as raw:

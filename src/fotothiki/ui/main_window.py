@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -18,6 +18,8 @@ from PySide6.QtWidgets import (
 )
 
 from .. import APP_NAME, __version__
+from ..core import cloud, storage_config
+from ..originals import Originals
 from ..backup import BackupManager
 from ..foldersizes import FolderSizes
 from ..editing import EditSession
@@ -26,6 +28,9 @@ from ..galleries import GalleryManager
 from ..people import PeopleManager
 from ..tags import TagManager
 from ..state import AppState
+from .. import storagesync as storage_states
+from .. import sync as sync_states
+from ..storagesync import StorageSync
 from ..sync import SyncManager
 from .bottom_bar import BottomBar
 from .content_area import ContentArea
@@ -40,7 +45,9 @@ from .folder_panel import FolderPanel
 from .help_dialog import HelpDialog, Shade
 from .import_dialog import ImportDialog, make_import_dialog
 from .people_panel import PeoplePanel
+from . import storage_format as sfmt
 from .rails import Rail, RailItem
+from .storage_page import QuitDialog
 from .remove_panel import RemovePanel
 from .share_dialog import ShareDialog, make_share_dialog
 from .move_actions import MoveActions
@@ -61,6 +68,7 @@ class MainWindow(QMainWindow):
         parent: QWidget | None = None,
         people: PeopleManager | None = None,
         tags: TagManager | None = None,
+        storage: StorageSync | None = None,
     ):
         super().__init__(parent)
         self._state = state
@@ -68,6 +76,23 @@ class MainWindow(QMainWindow):
         self.tags = tags or TagManager(state, parent=self)
         own_sync = sync is None
         self.sync = sync or SyncManager(state.drives, parent=self)
+        self.storage = storage or StorageSync(
+            state.drives, parent=self, sync_library=lambda: self.sync.library_path(),
+            local_busy=lambda: self.sync.state in (sync_states.CHECKING, sync_states.RUNNING, sync_states.CANCELLING),
+            local_hold_days=lambda: self.sync.hold_days,
+            sync_roots=lambda: [self.sync.library_path(), self.sync.drive_path()],
+        )
+        self.sync.fallback_library = lambda: self.storage.library().folder if self.storage.config.enabled else None
+        # Not only while storage sync is on: what it took off this computer stays away after Turn off too.
+        self.sync.partly_kept_library = self.storage.partial_library
+        # Neither sync clears a holding folder while the other one is filling it.
+        self.sync.expire_hold_off = lambda: self.storage.status().state in (
+            storage_states.SYNCING, storage_states.COMPARING, storage_states.STOPPING
+        )
+        self._quit_without_asking = False
+        self._sending_then_quit = False
+        self._send_done = None  # the slot "Send them, then quit" waits with
+        self._in_path_refresh = False  # a sync's own refresh of the folders is not a change of the library
         self.people.set_scan_source(self.sync.scan_source)
         self.sync.changed.connect(self.people.otherScanChanged)
         self.backup = backup or BackupManager(state.drives, parent=self, protected=lambda: state.roots)
@@ -104,7 +129,7 @@ class MainWindow(QMainWindow):
         self.folder_panel = FolderPanel(state, self.backup, self.sizes, people=self.people, tags=self.tags)
         self.duplicates = duplicates or DuplicateManager(state, self)
         self.content = ContentArea(state, self.session, self.backup, self.galleries, self.duplicates, self.sync,
-                                   self.sizes, people=self.people, tags=self.tags)
+                                   self.sizes, people=self.people, tags=self.tags, storage=self.storage)
         self.edit_panel = EditPanel(self.session)
         self.effects_panel = EffectsPanel(self.session)
         self.crop_panel = CropPanel(self.session)
@@ -157,6 +182,22 @@ class MainWindow(QMainWindow):
         self.left_rail.button("galleries").clicked.connect(self._on_galleries_clicked)
         self.left_rail.button("sync").clicked.connect(self._on_sync_clicked)
         self.sync.pathsChanged.connect(self._on_sync_changed_paths)
+        self.storage.pathsChanged.connect(lambda paths: self._on_sync_changed_paths(paths, from_storage=True))
+        self.storage.syncFinished.connect(lambda _outcome: self.tags.refresh())  # a sync may have brought sidecars
+        # Photos whose originals are on the storage only show from their previews (core/cloud.py).
+        self.originals = Originals(self.storage, state.photo_file_changed)
+        self.galleries.originals = self.originals
+        state.currentPhotoChanged.connect(self.originals.open)
+        self.storage.syncFinished.connect(self._refresh_cloud)
+        self.storage.freedFinished.connect(self._refresh_cloud)
+        self.storage.changed.connect(self._refresh_cloud)
+        self.storage.changed.connect(self._update_sync_dot)
+        # Looked at once the change has been handled: a finished sync says changed just before its outcome.
+        self.storage.changed.connect(lambda: QTimer.singleShot(0, self, self._on_storage_changed_while_sending))
+        self.storage.progressChanged.connect(lambda _run: self._update_sync_dot())
+        self._connect_library_changes()
+        self._refresh_cloud()
+        self._update_sync_dot()
         state.pageChanged.connect(lambda _p: self._apply_layout())
         self.top_bar.exportRequested.connect(self.show_export_dialog)
         self.top_bar.importRequested.connect(self.show_import_dialog)
@@ -304,11 +345,56 @@ class MainWindow(QMainWindow):
         self._state.set_page("library" if self._state.page == "sync" else "sync")
         self._apply_layout()  # a click toggles the checkable button; show the real state again
 
-    def _on_sync_changed_paths(self, _paths) -> None:
+    def _on_sync_changed_paths(self, _paths, from_storage: bool = False) -> None:
         """A sync or a restore changed files: the folder tree, the open folder, its thumbnails and the sizes read
-        the disk again (the same path as Refresh in the folder menu)."""
-        self._state.refresh_folders()
+        the disk again (the same path as Refresh in the folder menu). What the storage sync itself brought is not a
+        change to send back; what the computer-to-computer Sync brought is."""
+        self._in_path_refresh = from_storage
+        try:
+            self._state.refresh_folders()
+            self.session.reload()  # the open photo keeps its place; its settings may have come from elsewhere
+        finally:
+            self._in_path_refresh = False
         self.sizes.recount()
+        if not from_storage:
+            self.storage.note_change()
+
+    # ---- storage sync: the dot on the Sync button and the changes it has to hear about ---------------------
+    def _update_sync_dot(self) -> None:
+        s = self.storage
+        status = s.status()
+        self.left_rail.set_dot("sync", status.dot, sfmt.dot_tooltip(status, s.run(), s.storage(), s.library()))
+
+    def _refresh_cloud(self, *_args) -> None:
+        """Tell ``core/cloud.py`` which photos this computer shows from previews; the trees and the open folder
+        look again when that changed."""
+        shown = self.storage.previews()
+        root = self.storage.library().folder if shown else None
+        if shown and root is None and not self.storage.config.enabled:
+            # Turn off clears the live status, but the local preview index still belongs to this folder.
+            try:
+                root = storage_config.library_folder(self.storage.config, self._state.drives.volumes)
+            except storage_config.StorageConfigError:
+                pass
+        if cloud.set_shown(root, shown):
+            self._on_sync_changed_paths([], from_storage=True)
+
+    def _library_changed(self, *_args) -> None:
+        if not self._in_path_refresh:
+            self.storage.note_change()
+
+    def _connect_library_changes(self) -> None:
+        """Whatever changes the library on this computer tells the storage sync, which counts what is waiting:
+        edits saved (sidecars), tags, imports, new/renamed/moved/deleted folders and moved photos (the folder
+        trees look again), photos moved to the Trash from the grid or the Duplicates page."""
+        state = self._state
+        self.session.editsSaved.connect(self._library_changed)
+        self.tags.changed.connect(self._library_changed)
+        state.foldersChanged.connect(self._library_changed)
+        state.folderMoved.connect(self._library_changed)
+        self.duplicates.photosGone.connect(self._library_changed)
+        self.content.grid.trashRequested.connect(self._library_changed)
+        self.folder_panel.trashFolderRequested.connect(self._library_changed)
 
     def _on_folders_clicked(self) -> None:
         mode = self._folders_mode()
@@ -394,7 +480,9 @@ class MainWindow(QMainWindow):
         return showing and self.content.catalog.total > 0
 
     def make_export_dialog(self) -> ExportDialog:
-        return make_export_dialog(self._state, self.content.catalog, self.session, self)
+        dialog = make_export_dialog(self._state, self.content.catalog, self.session, self)
+        dialog.originals = self.originals
+        return dialog
 
     def show_export_dialog(self) -> None:
         """Open the export dialog for what is on screen (single photo, selection or folder)."""
@@ -510,6 +598,7 @@ class MainWindow(QMainWindow):
         self.sizes.shutdown()
         self.backup.shutdown()
         self.sync.shutdown()
+        self.storage.shutdown()
         self.galleries.shutdown()
         self.duplicates.shutdown()
         self.people.shutdown()
@@ -557,6 +646,55 @@ class MainWindow(QMainWindow):
         box.exec()
         return box.clickedButton() is quit_button
 
+    def make_quit_dialog(self, unsent: int) -> QuitDialog:
+        return QuitDialog(unsent, self)
+
+    def _ask_about_unsent(self, event: QCloseEvent) -> bool:
+        """Quitting with changes that are not on the storage yet. True = go on closing. "Send them, then quit" starts
+        a sync and closes the window when it has finished."""
+        dialog = self.make_quit_dialog(self.storage.unsent() or 0)
+        try:
+            dialog.exec()
+            choice = dialog.choice
+        finally:
+            dialog.deleteLater()
+        if choice == QuitDialog.QUIT:
+            return True
+        event.ignore()
+        if choice == QuitDialog.SEND:
+            self._send_then_quit()
+        return False
+
+    def _send_then_quit(self) -> None:
+        def done(outcome) -> None:
+            self._stop_sending(done)
+            if outcome.ok and not outcome.cancelled:
+                self._quit_without_asking = True  # sent, as the owner asked
+                self.close()
+            # Not sent (offline, a problem, stopped): the window stays open, and the dot on the Sync button and
+            # the Sync page say why. Quitting again asks again.
+
+        self._sending_then_quit = True
+        self._send_done = done
+        self.storage.syncFinished.connect(done)
+        # False: one is running already, and its end decides all the same; or none could start (nothing will end)
+        if not self.storage.sync_now() and not self.storage.sync_wanted():
+            self._stop_sending(done)
+
+    def _on_storage_changed_while_sending(self) -> None:
+        """A sync that ends without an outcome (another sync of this device held the data) sends no
+        ``syncFinished``: once nothing runs or waits any more, the window stops waiting and stays open."""
+        if self._sending_then_quit and not self.storage.sync_wanted():
+            self._stop_sending(self._send_done)
+
+    def _stop_sending(self, done) -> None:
+        try:
+            self.storage.syncFinished.disconnect(done)
+        except (RuntimeError, TypeError):
+            pass
+        self._send_done = None
+        self._sending_then_quit = False
+
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._state.import_running and self.isVisible() and not self.confirm_quit_during_import():
             event.ignore()
@@ -567,5 +705,11 @@ class MainWindow(QMainWindow):
         if self.sync.running and self.isVisible() and not self.confirm_quit_during_sync():
             event.ignore()
             return
+        if self._sending_then_quit:
+            event.ignore()  # the window closes by itself when the sync has finished
+            return
+        if not self._quit_without_asking and self.isVisible() and (self.storage.unsent() or 0) > 0:
+            if not self._ask_about_unsent(event):
+                return
         self.shutdown()
         super().closeEvent(event)

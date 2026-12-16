@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import sqlite3
+import stat
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from .store import KINDS
+from .store import KINDS, photo_path
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS galleries (
@@ -29,7 +30,18 @@ CREATE TABLE IF NOT EXISTS photos (
     full_bytes INTEGER,
     view_bytes INTEGER,
     thumb_bytes INTEGER,
+    edition TEXT,
     PRIMARY KEY (slug, name)
+);
+CREATE TABLE IF NOT EXISTS staged (
+    slug TEXT NOT NULL REFERENCES galleries(slug) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    edition TEXT NOT NULL,
+    bytes INTEGER NOT NULL,
+    taken_at TEXT,
+    taken_ts REAL,
+    PRIMARY KEY (slug, name, kind)
 );
 """
 
@@ -49,6 +61,9 @@ class Database:
             cols = {r["name"] for r in c.execute("PRAGMA table_info(galleries)")}
             if "deleted_at" not in cols:
                 c.execute("ALTER TABLE galleries ADD COLUMN deleted_at TEXT")
+            # databases made before editions: their photos' files have the plain names (edition NULL)
+            if "edition" not in {r["name"] for r in c.execute("PRAGMA table_info(photos)")}:
+                c.execute("ALTER TABLE photos ADD COLUMN edition TEXT")
 
     @contextmanager
     def conn(self):
@@ -150,14 +165,14 @@ class Database:
         where = f" AND {_COMPLETE}" if complete_only else ""
         with self.conn() as c:
             rows = c.execute(
-                f"SELECT name, taken_at, {_TOTAL} AS bytes, full_bytes, {_COMPLETE} AS complete"
+                f"SELECT name, taken_at, {_TOTAL} AS bytes, full_bytes, edition, {_COMPLETE} AS complete"
                 f" FROM photos WHERE slug=?{where} ORDER BY {_ORDER}", (slug,)).fetchall()
         return [dict(r, complete=bool(r["complete"])) for r in rows]
 
     def photo(self, slug: str, name: str):
         with self.conn() as c:
             r = c.execute(
-                f"SELECT name, taken_at, full_bytes, view_bytes, thumb_bytes, {_COMPLETE} AS complete"
+                f"SELECT name, taken_at, full_bytes, view_bytes, thumb_bytes, edition, {_COMPLETE} AS complete"
                 " FROM photos WHERE slug=? AND name=?", (slug, name)).fetchone()
         return dict(r) if r else None
 
@@ -181,8 +196,87 @@ class Database:
                           (slug, name)).fetchone()
             return bool(r["c"])
 
+    @contextmanager
+    def edition_write(self):
+        """Serialise publication and stale-file removal across workers, including the filesystem checks."""
+        with self.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            yield c
+
+    def expire_kind(self, slug, name, kind, edition, path: Path, cutoff: float) -> bool:
+        """Recheck both the displayed edition and the file age under the same lock as publication."""
+        with self.edition_write() as c:
+            shown = c.execute("SELECT edition FROM photos WHERE slug=? AND name=?", (slug, name)).fetchone()
+            if shown is not None and shown["edition"] == edition:
+                return False
+            if path.stat().st_mtime >= cutoff:
+                return False
+            path.unlink()
+            c.execute("DELETE FROM staged WHERE slug=? AND name=? AND kind=? AND edition=?",
+                      (slug, name, kind, edition))
+            return True
+
+    def stage_kind(self, c, photos_dir: Path, slug, name, kind, edition, size, taken_at: datetime | None):
+        """Record one file of a new edition of a photo. The photo shown does not change until all three
+        kinds of this edition are there; then it changes to the whole edition in one step. Returns None if
+        the gallery has disappeared, else (published, the edition it replaced; "" for the plain files)."""
+        assert kind in KINDS
+        iso = taken_at.isoformat() if taken_at else None
+        ts = taken_at.timestamp() if taken_at else None
+        if c.execute("SELECT 1 FROM galleries WHERE slug=? AND deleted_at IS NULL",
+                     (slug,)).fetchone() is None:
+            return None
+        # a started edition that was never finished is dropped when a newer one starts
+        c.execute("DELETE FROM staged WHERE slug=? AND name=? AND edition<>?", (slug, name, edition))
+        c.execute(
+            "INSERT OR REPLACE INTO staged(slug,name,kind,edition,bytes,taken_at,taken_ts)"
+            " VALUES (?,?,?,?,?,?,?)", (slug, name, kind, edition, size, iso, ts))
+        rows = {r["kind"]: r for r in c.execute(
+            "SELECT * FROM staged WHERE slug=? AND name=? AND edition=?", (slug, name, edition))}
+        if set(rows) != set(KINDS):
+            return False, None
+        # Rows can outlive their files after a crash or a sweep by an older server.
+        missing = []
+        for part, row in rows.items():
+            try:
+                info = photo_path(photos_dir, slug, part, name, edition).lstat()
+            except FileNotFoundError:
+                missing.append(part)
+            else:
+                if not stat.S_ISREG(info.st_mode) or info.st_size != row["bytes"]:
+                    missing.append(part)
+        if missing:
+            c.executemany("DELETE FROM staged WHERE slug=? AND name=? AND kind=? AND edition=?",
+                          [(slug, name, part, edition) for part in missing])
+            return False, None
+        old = c.execute("SELECT edition FROM photos WHERE slug=? AND name=?", (slug, name)).fetchone()
+        when = next((r for r in rows.values() if r["taken_ts"] is not None), None)
+        c.execute(
+            "INSERT INTO photos(slug,name,taken_at,taken_ts,full_bytes,view_bytes,thumb_bytes,edition)"
+            " VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(slug,name) DO UPDATE SET"
+            " full_bytes=excluded.full_bytes, view_bytes=excluded.view_bytes,"
+            " thumb_bytes=excluded.thumb_bytes, edition=excluded.edition,"
+            " taken_at=COALESCE(excluded.taken_at, taken_at),"
+            " taken_ts=COALESCE(excluded.taken_ts, taken_ts)",
+            (slug, name, when["taken_at"] if when else None, when["taken_ts"] if when else None,
+             rows["full"]["bytes"], rows["view"]["bytes"], rows["thumb"]["bytes"], edition))
+        c.execute("DELETE FROM staged WHERE slug=? AND name=?", (slug, name))
+        return True, (old["edition"] or "") if old else None
+
+    def clear_edition(self, slug: str, name: str) -> None:
+        with self.conn() as c:
+            c.execute("UPDATE photos SET edition=NULL WHERE slug=? AND name=?", (slug, name))
+            c.execute("DELETE FROM staged WHERE slug=? AND name=?", (slug, name))
+
+    def editions(self, slug: str) -> dict[str, str | None]:
+        """Photo name -> the edition that is shown (None: the plain files)."""
+        with self.conn() as c:
+            return {r["name"]: r["edition"] for r in c.execute(
+                "SELECT name, edition FROM photos WHERE slug=?", (slug,))}
+
     def delete_photo(self, slug: str, name: str) -> bool:
         with self.conn() as c:
+            c.execute("DELETE FROM staged WHERE slug=? AND name=?", (slug, name))
             return c.execute("DELETE FROM photos WHERE slug=? AND name=?", (slug, name)).rowcount > 0
 
     def used_bytes(self) -> int:

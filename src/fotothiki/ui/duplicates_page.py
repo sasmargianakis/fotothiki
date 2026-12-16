@@ -1002,6 +1002,13 @@ class DuplicatesPage(QWidget):
                 shown += f" and {len(failed) - _NAMES_SHOWN} more"
             self._tell(f"{_plural(len(failed), 'photo')} could not be moved to the Trash.",
                        f"{shown}\n\nThey are still where they were.")
+        left = self._manager.sidecars_left
+        if left:
+            shown = ", ".join(p.name for p in left[:_NAMES_SHOWN])
+            if len(left) > _NAMES_SHOWN:
+                shown += f" and {len(left) - _NAMES_SHOWN} more"
+            self._tell(f"The edits of {_plural(len(left), 'photo')} could not be moved to the Trash.",
+                       f"{shown}\n\nThe photos are in the Trash; their edits files are still in the folder.")
 
     def _set_busy(self, busy: bool) -> None:
         for widget in (self.list, self.done_button, self._chip_host):

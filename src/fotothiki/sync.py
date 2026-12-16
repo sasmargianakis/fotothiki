@@ -30,7 +30,7 @@ from .backup import human_size
 from .core import held, otherscan, sshsetup, unison
 from .core.sshsetup import HostCheck, HostKey, HostKeyChanged, SshError, SshTarget
 from .core.sync_config import PAIR_DRIVE, PAIR_REMOTE, SyncConfig
-from .core.volumes import find_volume
+from .core.volumes import Volume, find_volume, volume_for
 from .drives import VolumeMonitor
 from .relay_guard import RelayGuard
 
@@ -101,6 +101,34 @@ class PairInfo:
     blocker: str  # why Sync now cannot be used right now ("" = it can), as a short phrase
 
 
+@dataclass(frozen=True)
+class _Root:
+    path: Path
+    volume: Volume | None
+    device: int
+    inode: int
+
+    @classmethod
+    def capture(cls, path: Path, volumes: list[Volume]) -> _Root:
+        info = path.stat()
+        return cls(path, volume_for(path, volumes), info.st_dev, info.st_ino)
+
+
+def _same_roots(roots: tuple[_Root, ...], volumes: list[Volume]) -> bool:
+    # Check the mounts first: never probe an absent drive through its old path.
+    if any(volume_for(root.path, volumes) != root.volume for root in roots):
+        return False
+    try:
+        return all(_Root.capture(root.path, volumes) == root for root in roots)
+    except OSError:
+        return False
+
+
+def _check_roots(roots: tuple[_Root, ...], volumes: list[Volume]) -> None:
+    if not _same_roots(roots, volumes):
+        raise unison.UnisonError("no_root", "A library folder changed. Compare again.")
+
+
 @dataclass
 class PreviewData:
     pair_key: str
@@ -110,6 +138,7 @@ class PreviewData:
     other: str  # the other side's name
     compared_at: datetime
     rate: float
+    roots: tuple[_Root, ...]
     choices: dict[str, str | None] = field(default_factory=dict)
 
     @property
@@ -163,6 +192,7 @@ class _Done:
     error: tuple[str, str] | None = None  # (code, message)
     preview: PreviewData | None = None
     first_choice: bool = False
+    matched: bool = False
     result: unison.Result | None = None
     remote: RemoteStatus | None = None
     held: dict[str, HeldStats] = field(default_factory=dict)
@@ -172,6 +202,15 @@ class _Done:
 
 # ---------------------------------------------------------------------------------------------
 # Pure helpers (no Qt, no threads)
+
+
+def _overlapping(a: Path | str, b: Path | str) -> bool:
+    """Whether two folders are the same, or one lies inside the other."""
+    try:
+        one, two = Path(a).resolve(), Path(b).resolve()
+    except (OSError, RuntimeError):
+        one, two = Path(a).absolute(), Path(b).absolute()
+    return one == two or one in two.parents or two in one.parents
 
 
 def safe_host_name(text: str) -> str:
@@ -291,6 +330,10 @@ class SyncManager(QObject):
         self._task_thread: threading.Thread | None = None
         self._queued: list[tuple[str, Callable[[], tuple[bool, str, object]]]] = []
         self._closing = False
+        self.expire_hold_off: Callable[[], bool] = lambda: False  # set by the window: a storage sync is at work
+        self.fallback_library: Callable[[], Path | None] = lambda: None  # set by the window: the storage sync's library
+        # Set by the window: the library folder when storage sync keeps only part of it on this computer.
+        self.partly_kept_library: Callable[[], Path | None] = lambda: None
 
         drives.changed.connect(self._on_drives_changed)
         if self._config.drive_connected(self._drives.volumes):
@@ -356,6 +399,8 @@ class SyncManager(QObject):
         return self._config.hold_days
 
     def _on_drives_changed(self) -> None:
+        if self._state == PREVIEW and self._preview and not _same_roots(self._preview.roots, self._drives.volumes):
+            self.discard_preview()
         if self._config.drive_connected(self._drives.volumes):
             self._config.mark_drive_seen()
             self._save()
@@ -401,7 +446,9 @@ class SyncManager(QObject):
 
     def holder_path(self, key: str) -> Path | None:
         """The folder whose holding folder is on this computer: the library here, or the drive when it is plugged in."""
-        return self.library_path() if key == LOCAL else self.drive_path() if key == DRIVE else None
+        if key == LOCAL:  # without a Sync between computers: the library the storage sync keeps, if any
+            return self.library_path() or self.fallback_library()
+        return self.drive_path() if key == DRIVE else None
 
     def other_name(self, pair_key: str) -> str:
         if pair_key == PAIR_DRIVE:
@@ -482,6 +529,18 @@ class SyncManager(QObject):
                                 state.last_summary, state.rate, self.blocker(key)))
         return out
 
+    def _partly_kept(self, pair_key: str) -> bool:
+        """True when storage sync keeps only part of a library on this computer (chosen folders, previews only,
+        also after it was turned off) and this pair's folder here is that library, or lies inside or around it."""
+        try:
+            other = self.partly_kept_library()
+        except Exception:
+            return True  # cannot tell: the safe answer
+        if other is None:
+            return False
+        roots = [self.library_path()] + ([self.drive_path()] if pair_key == PAIR_DRIVE else [])
+        return any(root is not None and _overlapping(other, root) for root in roots)
+
     def blocker(self, key: str) -> str:
         """Why Sync now cannot be used for this pair right now, as a short phrase; "" when it can."""
         if self._state != IDLE:
@@ -492,6 +551,9 @@ class SyncManager(QObject):
             return "choose the library folder first"
         if self.library_path() is None:
             return "the library folder is not there"
+        if self._partly_kept(key):
+            # Unison would read the folders that are not kept here as deleted and remove them on the other side.
+            return "this computer keeps only part of the library (Storage sync)"
         if key == PAIR_DRIVE:
             if not self._config.drive.configured:
                 return "choose the library folder on the drive in Settings"
@@ -568,12 +630,14 @@ class SyncManager(QObject):
     # ---- short tasks --------------------------------------------------------------------------
     def _start_task(self, kind: str, work: Callable[[], tuple[bool, str, object]], *, queue: bool = False) -> bool:
         """Run ``work`` on a thread; its ``(ok, message, payload)`` comes back as ``taskDone``. When another task is
-        running and ``queue`` is set, it runs after that one (a queued task of the same kind is replaced)."""
+        running and ``queue`` is set, it runs after that one (a queued task of the same kind is replaced, except a
+        restore: every restore asked for runs, in order)."""
         if self._closing:
             return False
         if self._task_thread is not None:
             if queue:
-                self._queued = [q for q in self._queued if q[0] != kind] + [(kind, work)]
+                keep = self._queued if kind == "restore" else [q for q in self._queued if q[0] != kind]
+                self._queued = keep + [(kind, work)]
                 return True
             return False
         guard = self._guard
@@ -762,6 +826,8 @@ class SyncManager(QObject):
             changed_machine = (remote.host, remote.user, remote.path) != (host, user, path)
             remote.host, remote.user, remote.path, remote.name, remote.port = host, user, path, name, SSH_PORT
             if changed_machine:
+                if self._preview is not None and self._preview.pair_key == PAIR_REMOTE:
+                    self.discard_preview()
                 self._config.reset_pair(PAIR_REMOTE)
                 self._held.pop(REMOTE, None)
             self._remote_looked = True
@@ -787,10 +853,19 @@ class SyncManager(QObject):
         if force is None and self.needs_first_choice(pair_key):
             self.firstChoiceNeeded.emit(pair_key)
             return False
-        a = unison.Side("This computer", self.library_path(), self._config.machine_name)  # type: ignore[arg-type]
+        library = self.library_path()
+        drive_path = self.drive_path() if pair_key == PAIR_DRIVE else None
+        if library is None or (pair_key == PAIR_DRIVE and drive_path is None):
+            return False
+        volumes = self._drives.volumes
+        try:
+            roots = tuple(_Root.capture(path, volumes) for path in (library, drive_path) if path is not None)
+        except OSError:
+            return False
+        read_volumes = self._drives.read_current
+        a = unison.Side("This computer", library, self._config.machine_name)
         other = self.other_name(pair_key)
         target = self._target() if pair_key == PAIR_REMOTE else None
-        drive_path = self.drive_path() if pair_key == PAIR_DRIVE else None
         drive_host = safe_host_name(self._drive_name())
         remote_path = self._config.remote.path
         version = self.unison_version or unison.MIN_VERSION
@@ -832,12 +907,13 @@ class SyncManager(QObject):
                 done.cancelled = True
                 return done
             guard.emit("phase", "Contacting the other side" if target is not None else "Looking at the folders")
+            _check_roots(roots, read_volumes())
             pv = unison.preview(pair, cancel=cancel, on_status=on_status, run_remote=run)
             if pv.no_archive and force is None:
                 done.first_choice = True
                 return done
             plan = unison.expand_plan(unison.plan(pv, force=force), pair, run)
-            done.preview = PreviewData(pair_key, pair, plan, force, other, now(), rate)
+            done.preview = PreviewData(pair_key, pair, plan, force, other, now(), rate, roots)
             return done
 
         self._begin_run(work)
@@ -899,19 +975,14 @@ class SyncManager(QObject):
         data = self._preview
         if self._closing or self._state != PREVIEW or data is None or self._run_thread is not None:
             return False
-        if self._task_thread is not None:
+        if (not _same_roots(data.roots, self._drives.volumes)
+                or self.library_path() != data.pair.a.path
+                or (data.pair_key == PAIR_DRIVE and self.drive_path() != data.pair.b.path)):
+            self.discard_preview()
             return False
-        if data.plan.is_empty and not data.plan.force and not data.plan.no_archive:
-            outcome = SyncOutcome("sync", data.pair_key, True, False, f"{data.pair.b.label}: everything matched.",
-                                  "everything matched")
-            self._config.mark_synced(data.pair_key, outcome.summary, self._now())
-            self._save()
-            self._preview = None
-            self._last_result = outcome
-            self._set_state(IDLE)
-            self.changed.emit()
-            self.syncFinished.emit(outcome)
-            return True
+        if self._task_thread is not None or self._partly_kept(data.pair_key):  # changed since the comparison
+            return False
+        read_volumes = self._drives.read_current
         pair, plan = data.pair, data.plan
         choices = {p: s for p, s in data.choices.items() if s}
         roots = self._local_roots()
@@ -934,6 +1005,12 @@ class SyncManager(QObject):
 
         def work() -> _Done:
             done = _Done("apply", data.pair_key)
+            # Refuse before both Unison and holding-folder maintenance on a replacement drive.
+            _check_roots(data.roots, read_volumes())
+            if plan.is_empty and not plan.force and not plan.no_archive:
+                done.cancelled = cancel.is_set()
+                done.matched = not done.cancelled
+                return done
             try:
                 result = unison.apply(pair, force=plan.force, choices=choices, auto_paths=plan.auto_paths,
                                       cancel=cancel, on_progress=on_progress)
@@ -963,7 +1040,7 @@ class SyncManager(QObject):
         now = datetime.now()
         for key, root in roots.items():
             try:
-                held.expire(root, days, now)
+                held.expire(root, days, now, storage_incoming=False)  # the storage sync's own is its to seal
                 files, size = held.stats(root)
                 done.held[key] = HeldStats(files, size)
             except (OSError, held.HeldError):
@@ -1021,6 +1098,9 @@ class SyncManager(QObject):
             self._set_state(IDLE)
             self.firstChoiceNeeded.emit(done.pair_key)
             return
+        if done.preview is not None and not _same_roots(done.preview.roots, self._drives.volumes):
+            self._set_state(IDLE)
+            return
         self._preview = done.preview
         self._last_result = None
         self._set_state(PREVIEW)
@@ -1034,6 +1114,11 @@ class SyncManager(QObject):
         paths: list[str] = []
         if done.error is not None:
             outcome = SyncOutcome("sync", pair_key, False, False, done.error[1])
+        elif done.matched and data is not None:
+            outcome = SyncOutcome("sync", pair_key, True, False, f"{data.pair.b.label}: everything matched.",
+                                  "everything matched")
+            self._config.mark_synced(pair_key, outcome.summary, self._now())
+            self._save()
         elif result is None:
             outcome = SyncOutcome("sync", pair_key, False, done.cancelled, "The sync did not run.")
         else:
@@ -1092,6 +1177,8 @@ class SyncManager(QObject):
     def refresh_held(self, expire: bool = False) -> None:
         if self._closing or self._state in (CHECKING, RUNNING, CANCELLING):
             return
+        if expire and self.expire_hold_off():  # a storage sync is filling the holding folder: only count
+            expire = False
         roots = self._local_roots()
         if not roots:
             return
@@ -1103,7 +1190,7 @@ class SyncManager(QObject):
             for key, root in roots.items():
                 try:
                     if expire:
-                        held.expire(root, days, datetime.now())
+                        held.expire(root, days, datetime.now(), storage_incoming=False)
                     files, size = held.stats(root)
                     counted[key] = HeldStats(files, size)
                 except (OSError, held.HeldError):

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fotothiki"
-version = "2.0.0"
+version = "2.1.0"
 description = "A Lightroom alternative for Linux and macOS: browse, edit, organise, back up, sync and share photos kept in plain folders"
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -31,6 +31,7 @@ dependencies = [
     "Pillow>=10",
     "rawpy>=0.21",
     "onnxruntime>=1.17",
+    "paramiko>=5.1,<6",  # the SFTP storage uses some of its inner calls: a new major version needs a test run
 ]
 
 [project.urls]

@@ -15,7 +15,7 @@ from PySide6.QtCore import QObject, QSettings, Signal
 
 from . import ORG_NAME, theme
 from .cards import CardInfo, CardMonitor, ImportRunner
-from .core import backup_config, legacy
+from .core import backup_config, cloud, legacy
 from .core.folders import remap
 from .core import zoom as zoommod
 from .core.backup_config import FolderRef
@@ -95,6 +95,7 @@ class AppState(QObject):
     photoActivated = Signal(object)  # Path: double-click or Enter in the grid
     viewModeChanged = Signal(str)  # "grid" | "single"
     currentPhotoChanged = Signal(object)  # Path | None: the photo shown in single view
+    photoFileChanged = Signal(object)  # Path: the file behind a photo changed (its original came from the storage)
     zoomModeChanged = Signal(str)  # "fit" | "fill" | "scale": the mode or the scale changed
     zoomLimitsChanged = Signal()  # the view reported new Fit / Fill scales (its size or photo changed)
     fullViewChanged = Signal(bool)  # F: the photo alone in the window, everything else hidden
@@ -542,6 +543,10 @@ class AppState(QObject):
             self._set_folder(follow(self._folder))
         self.foldersChanged.emit()
 
+    def photo_file_changed(self, path: Path) -> None:
+        """The pixels of ``path`` are to be read again: its original was brought from the storage."""
+        self.photoFileChanged.emit(Path(path))
+
     def refresh_folders(self) -> None:
         """Refresh: look at the disk again for changes made outside the app. Folders that are gone leave the
         trees, favorites and history; if the open folder is gone, the nearest folder above it that is still
@@ -553,7 +558,7 @@ class AppState(QObject):
             if owner is None or not self._resolved[owner][1]:
                 return False
             try:
-                return not path.is_dir()
+                return not path.is_dir() and not cloud.is_cloud_folder(path)  # its photos may be on the storage only
             except OSError:
                 return True
 

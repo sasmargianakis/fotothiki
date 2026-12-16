@@ -1,5 +1,6 @@
 import plistlib
 from pathlib import Path
+from subprocess import CompletedProcess
 
 from fotothiki.core import volumes as V
 from fotothiki.core.volumes import Volume, find_volume, mounted_volumes, volume_for, watch_dirs
@@ -57,6 +58,13 @@ def test_linux_volumes_from_sample(monkeypatch, tmp_path):
     assert (nas.uuid, nas.label, nas.external) == ("", "nas", True)
     assert not vols[Path("/")].external
     assert Path("/tmp") not in vols and Path("/snap/core22/1") not in vols
+
+
+def test_fresh_macos_lookup_ignores_a_reused_device_number(tmp_path, monkeypatch):
+    monkeypatch.setattr(V, "_diskutil_cache", {(str(tmp_path), 42): ("old", "Photos", False)})
+    reply = plistlib.dumps({"VolumeUUID": "new", "VolumeName": "Photos", "Internal": False})
+    monkeypatch.setattr(V.subprocess, "run", lambda *a, **kw: CompletedProcess([], 0, stdout=reply))
+    assert V._diskutil_info(tmp_path, 42, fresh=True) == ("new", "Photos", False)
 
 
 def test_parse_diskutil():

@@ -462,6 +462,34 @@ def test_cancel_stops_a_running_move_and_keeps_what_moved(qapp, state, tmp_path,
     assert (folder / "IMG_3.jpg").exists()
 
 
+@pytest.mark.parametrize("rollback_blocked", [False, True])
+def test_failed_paste_keeps_unfinished_partners_cut_for_retry(
+        qapp, state, tmp_path, monkeypatch, told, rollback_blocked):
+    window, folder, root = make_window(qapp, state, tmp_path)
+    raw, jpeg = folder / "IMG_1.ARW", folder / "IMG_1.jpg"
+    raw.write_bytes(b"raw")
+    dst = root / "dest"
+    window.mover.cut([raw])
+    real = move._move_file
+
+    def fail_jpeg(source, target):
+        if source == jpeg or (rollback_blocked and target == raw):
+            raise OSError("copy failed")
+        real(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(move, "_move_file", fail_jpeg)
+        window.mover.paste_into(dst)
+    assert told and jpeg.exists()
+    if rollback_blocked:
+        assert state.cut_paths == [jpeg] and listing(dst) == [raw.name]
+        assert window.mover.can_undo
+    else:
+        assert state.cut_paths == [raw] and raw.exists() and not listing(dst)
+    window.mover.paste_into(dst)
+    assert listing(dst) == [raw.name, jpeg.name] and not state.cut_paths
+
+
 def test_the_real_device_check(tmp_path):
     (tmp_path / "a").mkdir()
     (tmp_path / "b").mkdir()

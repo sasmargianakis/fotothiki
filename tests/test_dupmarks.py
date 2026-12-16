@@ -287,6 +287,17 @@ def test_a_group_with_two_kinds_of_copy():
     assert m.state(ident) == dm.COPY_GOES
 
 
+def test_only_photos_in_identical_rows_need_a_byte_match_in_a_mixed_group():
+    m = Marks()
+    ident, edit, shot = m.add_groups([group("a.jpg", copy("b.jpg", dup.KIND_IDENTICAL, size=1000),
+                                            copy("a_edited.jpg"), copy("c.jpg", dup.KIND_SAME_SHOT))])
+    m.apply_choice(dm.KEY_SHOT, dm.CHOICE_ORIGINALS)
+    keepers = m.keepers([row.copy_photo for row in (ident, edit, shot)])
+    assert keepers[ident.copy_photo.path] == ([ident.original], True)
+    assert keepers[edit.copy_photo.path] == ([ident.original], False)
+    assert keepers[shot.copy_photo.path] == ([ident.original], False)
+
+
 # ---- rows arriving later ------------------------------------------------------------------------
 
 def test_new_rows_follow_the_choice_while_the_list_agrees():

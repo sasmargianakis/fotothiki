@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QMessageBox, QWidget
 
 from .. import APP_NAME
 from ..backup import BackupManager
-from ..core import folders
+from ..core import cloud, folders
 from ..editing import EditSession
 from ..foldersizes import FolderSizes
 from ..state import AppState
@@ -59,7 +59,13 @@ class FolderActions(QObject):
 
     def rename(self, folder: Path) -> None:
         folder = Path(folder)
-        if self._busy or not self.can_change(folder) or not folder.is_dir():
+        if self._busy or not self.can_change(folder):
+            return
+        text, more = cloud.refusal([folder], "renamed")
+        if text:
+            self._tell(text, more)
+            return
+        if not folder.is_dir():
             return
         self._busy = True
         try:

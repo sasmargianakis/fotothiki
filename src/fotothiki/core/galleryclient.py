@@ -190,15 +190,19 @@ class GalleryClient:
         self._json("DELETE", f"/api/v1/galleries/{self._quote(slug)}/photos/{self._quote(name)}")
 
     def put_photo(self, slug: str, name: str, kind: str, data: bytes, taken_at: str = "",
-                  cancel: threading.Event | None = None) -> dict[str, Any]:
+                  cancel: threading.Event | None = None, edition: str = "") -> dict[str, Any]:
         """Send one file of a photo. Network errors and 5xx answers are tried again after the pauses in
-        ``backoff``; the last error is raised when they run out. A set ``cancel`` stops between attempts."""
+        ``backoff``; the last error is raised when they run out. A set ``cancel`` stops between attempts.
+        ``edition``: the same token on all three files of one version of the photo; a server that knows it shows
+        the new files only once all three are there (an older server ignores it)."""
         if kind not in KINDS:
             raise ValueError(f"unknown kind {kind!r}")
         path = f"/api/v1/galleries/{self._quote(slug)}/photos/{self._quote(name)}/{kind}"
         headers = {"Content-Type": "image/jpeg"}
         if taken_at:
             headers["X-Taken-At"] = taken_at
+        if edition:
+            headers["X-Edition"] = edition
         attempt = 0
         while True:
             if cancel is not None and cancel.is_set():

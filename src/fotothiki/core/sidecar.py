@@ -12,10 +12,12 @@ is ever written or removed; the photo itself is never touched.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
 import tempfile
+import threading
 from pathlib import Path
 
 from . import legacy
@@ -23,6 +25,15 @@ from .develop import EFFECT_FIELDS, EditSettings
 
 SIDECAR_DIR = legacy.SIDECAR_DIR
 VERSION = 1
+_OWNED = ("version", "edits", "faces", "tags")  # the keys this module writes; any other key is kept as it is
+_lock = threading.RLock()  # one read-change-write of a sidecar at a time (tags, faces and edits all save)
+saving = _lock  # the storage sync holds it for the moment it replaces a sidecar, so no save falls in between
+
+
+class SidecarError(OSError):
+    """The sidecar exists but cannot be read as it is (denied, damaged, not a JSON object). Nothing is
+    written over it: the settings in it may be all the owner has. An ``OSError`` so the callers that already
+    handle a folder that cannot be written handle this too."""
 
 
 def sidecar_path(photo: Path) -> Path:
@@ -89,6 +100,27 @@ def _read(photo: Path) -> dict:
         return {}
 
 
+def _read_strict(photo: Path) -> dict:
+    """The sidecar as it is on disk, for a save that keeps what it does not change. Only a file that is not
+    there counts as "no settings" ({}); a file that cannot be read or understood raises ``SidecarError``."""
+    path = read_path(photo)
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    except (OSError, UnicodeDecodeError) as exc:
+        raise SidecarError(getattr(exc, "errno", None) or errno.EIO,
+                           f"The settings file of {Path(photo).name} cannot be read: {exc}", str(path)) from exc
+    try:
+        data = json.loads(raw)
+    except ValueError as exc:
+        raise SidecarError(errno.EIO, f"The settings file of {Path(photo).name} is damaged: {exc}", str(path)) from exc
+    if not isinstance(data, dict):
+        raise SidecarError(errno.EIO, f"The settings file of {Path(photo).name} is not what was expected",
+                           str(path))
+    return data
+
+
 def load_faces(photo: Path) -> list:
     """The raw ``"faces"`` list of the photo's sidecar ([] when it has none)."""
     faces = _read(photo).get("faces")
@@ -108,42 +140,53 @@ def tags_of(data: dict) -> list[str]:
     return [t for t in tags if isinstance(t, str) and t]
 
 
-def _parts(photo: Path) -> tuple[dict | None, list, list]:
-    """(edits or None, faces, tags) of the sidecar as it is on disk."""
-    data = _read(photo)
+def _parts(photo: Path) -> tuple[dict | None, list, list, dict]:
+    """(edits or None, faces, tags, the other keys) of the sidecar as it is on disk. Raises ``SidecarError``
+    when the file is there and cannot be read."""
+    data = _read_strict(photo)
     edits = data.get("edits")
     faces = data.get("faces")
+    extra = {k: v for k, v in data.items() if k not in _OWNED}
+    if isinstance(data.get("version"), int) and data["version"] > VERSION:
+        extra["version"] = data["version"]  # written by a newer app: not lowered
     return (edits if isinstance(edits, dict) and edits else None,
-            faces if isinstance(faces, list) else [], tags_of(data))
+            faces if isinstance(faces, list) else [], tags_of(data), extra)
 
 
 def save_faces(photo: Path, faces: list) -> None:
     """Write the ``"faces"`` list, leaving the edits and tags as they are. An empty list takes the key out, and
-    the file with it when it holds nothing else. Raises ``OSError`` when the folder cannot be written."""
-    edits, _faces, tags = _parts(photo)
-    _write(photo, edits, list(faces), tags)
+    the file with it when it holds nothing else. Raises ``OSError`` when the folder cannot be written and
+    ``SidecarError`` when the file there cannot be read (it is then left as it is)."""
+    with _lock:
+        edits, _faces, tags, extra = _parts(photo)
+        _write(photo, edits, list(faces), tags, extra)
 
 
 def save_tags(photo: Path, tags: list[str]) -> None:
     """Write the ``"tags"`` list, leaving the edits and faces as they are. An empty list takes the key out, and
-    the file with it when it holds nothing else. Raises ``OSError`` when the folder cannot be written."""
-    edits, faces, _tags = _parts(photo)
-    _write(photo, edits, faces, list(tags))
+    the file with it when it holds nothing else. Raises ``OSError`` when the folder cannot be written and
+    ``SidecarError`` when the file there cannot be read (it is then left as it is)."""
+    with _lock:
+        edits, faces, _tags, extra = _parts(photo)
+        _write(photo, edits, faces, list(tags), extra)
 
 
 def save_edits(photo: Path, settings: EditSettings) -> None:
     """Write the sidecar atomically; default settings remove it (and the folder, once empty), unless it
     also holds named faces or tags, which stay.
 
-    Raises ``OSError`` when the folder cannot be written.
+    Raises ``OSError`` when the folder cannot be written and ``SidecarError`` when the file there cannot be
+    read (it is then left as it is).
     """
-    _edits, faces, tags = _parts(photo)
-    _write(photo, None if settings.is_default() else _stored(settings), faces, tags)
+    with _lock:
+        _edits, faces, tags, extra = _parts(photo)
+        _write(photo, None if settings.is_default() else _stored(settings), faces, tags, extra)
 
 
-def _write(photo: Path, edits: dict | None, faces: list, tags: list) -> None:
+def _write(photo: Path, edits: dict | None, faces: list, tags: list, extra: dict | None = None) -> None:
     target = sidecar_path(photo)
-    if edits is None and not faces and not tags:
+    extra = extra or {}
+    if edits is None and not faces and not tags and not any(k != "version" for k in extra):
         try:
             target.unlink()
         except FileNotFoundError:
@@ -153,8 +196,9 @@ def _write(photo: Path, edits: dict | None, faces: list, tags: list) -> None:
         except OSError:
             pass
         return
-    target.parent.mkdir(exist_ok=True)
+    target.parent.mkdir(parents=True, exist_ok=True)  # a photo shown from its preview may have no folder here
     content: dict = {"version": VERSION}
+    content.update(extra)  # keys of a newer app, kept
     if edits is not None:
         content["edits"] = edits
     if faces:

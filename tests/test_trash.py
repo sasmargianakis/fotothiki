@@ -278,3 +278,41 @@ def test_folder_delete_cancel_and_failure(qapp, state, tmp_path, asked, fake_tra
     window.trash.delete_folder(root)  # a mapped root is never offered, and never trashed
     assert root.exists() and len(asked.questions) == 2
     window.shutdown()
+
+
+def test_photos_and_folders_on_the_storage_only_are_never_trashed_or_moved(qapp, state, tmp_path, asked, fake_trash,
+                                                                          monkeypatch):
+    """A photo shown from its preview, or a folder holding one: nothing of it is here, and moving its settings
+    files would undo its edits on every device. Each action says why and changes nothing."""
+    from fotothiki.core import cloud, preview
+    from fotothiki.ui.folder_actions import FolderActions
+    from fotothiki.ui.move_actions import MoveActions
+
+    window, folder = make_window(qapp, state, tmp_path, count=2)
+    original = tmp_path / "away.jpg"
+    Image.new("RGB", (80, 60), (200, 10, 10)).save(original)
+    (tmp_path / "p.png").write_bytes(preview.make(original))
+    cloud.set_shown(tmp_path, {"photos/away.jpg": str(tmp_path / "p.png"), "Elsewhere/far.jpg": str(tmp_path / "p.png")})
+    try:
+        told = []
+        monkeypatch.setattr(MoveActions, "_tell", lambda self, text, info: told.append(text))
+        monkeypatch.setattr(FolderActions, "_tell", lambda self, text, info: told.append(text))
+        away = folder / "away.jpg"
+        window.trash.delete_photos([folder / "IMG_0.jpg", away])
+        assert asked.told[-1][0] == "away.jpg is on the storage only, so it cannot be moved to the Trash here."
+        assert asked.questions == [] and fake_trash.moved == [] and (folder / "IMG_0.jpg").exists()
+        window.trash.delete_folder(folder)
+        assert asked.told[-1][0].startswith("“photos” holds photos that are on the storage only")
+        window.mover.cut([away])
+        window.mover.rename_photo(away)
+        window.mover.move_to([folder / "IMG_1.jpg"], tmp_path / "Elsewhere")  # a folder that is not here
+        window.folder_actions.rename(folder)
+        assert told == [
+            "away.jpg is on the storage only, so it cannot be moved here.",
+            "away.jpg is on the storage only, so it cannot be renamed here.",
+            "“Elsewhere” is on the storage only, so nothing can be moved into it here.",
+            "“photos” holds photos that are on the storage only, so it cannot be renamed here.",
+        ]
+        assert state.cut_paths == [] and sorted(p.name for p in folder.iterdir()) == ["IMG_0.jpg", "IMG_1.jpg"]
+    finally:
+        cloud.set_shown(None, {})

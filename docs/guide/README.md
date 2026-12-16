@@ -17,6 +17,7 @@ sequence, from the first click to the result.
 | [Shared galleries](share.md) | Send clients a link to a gallery on your own server |
 | [Backup](backup.md) | Encrypted backup to your own storage, and restore |
 | [Sync](sync.md) | Keep two computers and an external drive the same |
+| [Storage sync](storage-sync.md) | Keep a library in sync through S3, SFTP or WebDAV |
 
 Press **F1** in the app at any time for the list of keyboard shortcuts. On a Mac, read ⌘ wherever the guide
 says Ctrl.

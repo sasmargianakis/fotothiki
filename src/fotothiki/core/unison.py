@@ -40,7 +40,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
-from . import held, legacy, sshsetup
+from . import held, legacy, neversync, sshsetup
 from .proc import system_env
 from .restic import keep_awake_command, start_keep_awake  # noqa: F401  (keep_awake_command re-exported)
 
@@ -51,11 +51,8 @@ _CANCEL_GRACE = 15.0  # seconds between SIGINT and kill
 _SERVER_USER = "fotothiki"  # the made-up user of the local-server trick; the script ignores it
 
 # Names Unison leaves alone (``ignore = Name <pattern>``). The holding folder must be in it: held files are never synced.
-IGNORE_NAMES = (
-    ".DS_Store", "._*", HELD_DIR, ".Trash*", ".Trashes", "$RECYCLE.BIN", "System Volume Information",
-    "*.sync-conflict*", "*.fotothiki-part", "*.fotothiki-rename", ".fseventsd", ".Spotlight-V100", ".TemporaryItems",
-    *legacy.OLD_IGNORE_NAMES,  # what an earlier version of the app called these: still never synced
-)  # fmt: skip
+# The list is shared with the storage sync (``core/neversync.py``).
+IGNORE_NAMES = neversync.NAMES
 
 A, B = "a", "b"
 TO_A, TO_B, CONFLICT, AUTO = "to_a", "to_b", "conflict", "auto"

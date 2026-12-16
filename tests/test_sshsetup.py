@@ -163,7 +163,7 @@ def test_install_key_fresh_account(target, fake_bin):
     batches = (fake_bin / "batch").read_text()
     pub = sshsetup.ensure_key(target.key_file)
     assert "-mkdir .ssh" in batches and "chmod 700 .ssh" in batches
-    assert "-get .ssh/authorized_keys" in batches
+    assert "\nget .ssh/authorized_keys" in batches  # not "-get": a failed download must stop the setup
     assert "put " in batches and "chmod 600 .ssh/authorized_keys" in batches
     assert (fake_bin / "pw").read_text().split("\n")[0] == "s3cret pw"
     askenv = (fake_bin / "askenv").read_text().strip().splitlines()[0]
@@ -184,7 +184,7 @@ def test_install_key_skips_second_run_when_present(target, fake_bin, monkeypatch
         "#!/bin/sh\n"
         'cat > "$FAKE_LOG/batch_$$"\n'
         'echo run >> "$FAKE_LOG/runs"\n'
-        "local=$(sed -n 's/^-get .ssh\\/authorized_keys \"\\(.*\\)\"$/\\1/p' \"$FAKE_LOG\"/batch_$$)\n"
+        "local=$(sed -n 's/^get .ssh\\/authorized_keys \"\\(.*\\)\"$/\\1/p' \"$FAKE_LOG\"/batch_$$)\n"
         '[ -n "$local" ] && printf "%s\\n" "$FAKE_REMOTE_KEYS" > "$local"\n'
         "exit 0\n"
     )
@@ -382,3 +382,33 @@ def test_a_refused_key_is_its_own_error_and_a_refused_password_is_not():
     typed = sshsetup._fail(denied, password=True)
     assert type(typed) is SshError and "user name and password" in typed.message
     assert type(sshsetup._fail("connect to host h port 22: Connection refused")) is SshError
+
+
+@needs_keygen
+def test_install_key_stops_when_the_existing_list_cannot_be_read(target, fake_bin):
+    """Review #31: only "not found" may start a fresh authorized_keys; any other failure uploads nothing."""
+    script = fake_bin.parent / "fakebin" / "sftp"
+    script.write_text(
+        "#!/bin/sh\n"
+        'cat >> "$FAKE_LOG/batch"\n'
+        "echo 'remote open(\"/home/u/.ssh/authorized_keys\"): Permission denied' >&2\n"
+        "exit 1\n"
+    )
+    with pytest.raises(SshError):
+        sshsetup.install_key(target, "pw")
+    assert "put " not in (fake_bin / "batch").read_text()
+
+
+@needs_keygen
+def test_install_key_starts_a_new_list_when_the_file_is_not_there(target, fake_bin):
+    script = fake_bin.parent / "fakebin" / "sftp"
+    script.write_text(
+        "#!/bin/sh\n"
+        'cat >> "$FAKE_LOG/batch"\n'
+        'if grep -q "^get " "$FAKE_LOG/batch" && ! grep -q "^put " "$FAKE_LOG/batch"; then\n'
+        "  echo 'File \"/home/u/.ssh/authorized_keys\" not found.' >&2; exit 1\n"
+        "fi\n"
+        "exit 0\n"
+    )
+    sshsetup.install_key(target, "pw")
+    assert "put " in (fake_bin / "batch").read_text()

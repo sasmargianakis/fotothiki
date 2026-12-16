@@ -26,7 +26,7 @@ from pathlib import Path
 import numpy as np
 
 from .importer import _parse_exif_date, _read_ifd
-from .library import PhotoInfo, is_raw, list_subfolders, scan_photos
+from .library import PhotoInfo, is_raw, list_subfolders, scan_photos as _scan_photos
 from .paths import cache_dir
 
 KIND_IDENTICAL = "identical"
@@ -599,23 +599,32 @@ def _group_photos(folder: Path, photos: list[PhotoInfo], looks: bool, cache: Met
     return groups
 
 
+def scan_photos(folder: Path, *, cancelled: Callable[[], bool] | None = None) -> list[PhotoInfo]:
+    """Only independent candidates: a file symlink can point at the very photo marked for Trash."""
+    return _scan_photos(folder, follow_file_symlinks=False, cancelled=cancelled)
+
+
 def find_in_folder(folder: Path, *, looks: bool = True, cache: MetaCache | None = None, workers: int = 4,
                    cancelled: Callable[[], bool] | None = None) -> list[DuplicateGroup]:
     """Duplicate groups among the photos directly in ``folder`` (not below it), sorted by the original's name."""
     folder = Path(folder)
-    return _group_photos(folder, scan_photos(folder), looks, cache, workers, cancelled)
+    return _group_photos(folder, scan_photos(folder, cancelled=cancelled), looks, cache, workers, cancelled)
 
 
-def tree_folders(root: Path) -> list[tuple[Path, list[PhotoInfo]]]:
+def tree_folders(root: Path, *, cancelled: Callable[[], bool] | None = None) -> list[tuple[Path, list[PhotoInfo]]]:
     """Every folder at or below ``root`` that directly holds photos, with those photos. Hidden folders are skipped."""
     found = []
     stack = [Path(root)]
     while stack:
+        if cancelled is not None and cancelled():
+            return []
         folder = stack.pop()
-        photos = scan_photos(folder)
+        photos = scan_photos(folder, cancelled=cancelled)
+        if cancelled is not None and cancelled():
+            return []
         if photos:
             found.append((folder, photos))
-        stack.extend(reversed(list_subfolders(folder)))
+        stack.extend(reversed(list_subfolders(folder, follow_symlinks=False, cancelled=cancelled)))
     return found
 
 
@@ -623,7 +632,7 @@ def find_in_tree(root: Path, *, looks: bool = True, cache: MetaCache | None = No
                  progress: Callable[[Path, int, int], None] | None = None,
                  cancelled: Callable[[], bool] | None = None) -> Iterator[tuple[Path, list[DuplicateGroup]]]:
     """Yield ``(folder, groups)`` for every folder below ``root`` that holds photos (folders without groups too)."""
-    folders = tree_folders(root)
+    folders = tree_folders(root, cancelled=cancelled)
     total = len(folders)
     for done, (folder, photos) in enumerate(folders):
         if cancelled is not None and cancelled():

@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import APP_NAME, COPYRIGHT, LICENSE_ID, __version__, theme
+from .. import APP_NAME, COPYRIGHT, COPYRIGHT_URL, LICENSE_ID, __version__, theme
 from .icons import icon
 
 OR, PLUS = "or", "+"
@@ -172,9 +172,15 @@ class HelpDialog(QDialog):
         title = QLabel("Keyboard shortcuts")
         title.setStyleSheet(
             f"font-weight: bold; font-size: {theme.FONT_PX + theme.HELP_TITLE_EXTRA_PX}px; color: {theme.TEXT};")
-        self.version_label = QLabel(f"{APP_NAME} version {__version__} · {LICENSE_ID} · {COPYRIGHT}")
+        owner = COPYRIGHT.replace(
+            "Guru-host", f'<a href="{COPYRIGHT_URL}" style="color: {theme.TEXT_DIM};">Guru-host</a>')
+        self.version_label = QLabel(f"{APP_NAME} version {__version__} · {LICENSE_ID} · {owner}")
+        self.version_label.setTextFormat(Qt.TextFormat.RichText)
+        self.version_label.setOpenExternalLinks(True)  # Guru-host opens in the browser
         self.version_label.setStyleSheet(f"color: {theme.TEXT_FAINT}; font-size: {theme.FONT_SMALL_PX}px;")
-        self.version_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.version_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.LinksAccessibleByMouse
+            | Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
         self.close_button = QToolButton()
         self.close_button.setIcon(icon("x", theme.TEXT_DIM))
         self.close_button.setIconSize(QSize(theme.HELP_CLOSE_ICON_PX, theme.HELP_CLOSE_ICON_PX))

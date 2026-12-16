@@ -436,7 +436,7 @@ class BackupPage(QWidget):
             self.connect_button = None
         else:
             top.addWidget(IconWidget(icon("hard-drives", theme.TEXT_FAINT), theme.ICON_PX))
-            top.addWidget(role_label("No storage connected", "dim"))
+            top.addWidget(role_label("No backup storage connected", "dim"))
             top.addStretch(1)
             self.connect_button = QPushButton("Connect…")
             self.connect_button.setCursor(Qt.CursorShape.PointingHandCursor)

@@ -235,6 +235,13 @@ SYNC_EMPTY_W = 480          # Empty the holding folder?
 SYNC_SETTINGS_W = 460
 SYNC_REMOTE_W = 500
 SYNC_DAYS_W = 72            # the "30" field of the settings
+STORAGE_TITLE_PX = FONT_PX + 2   # the top card's title on the Storage view
+STORAGE_DOT_PX = 9                # the dot on the Sync button
+STORAGE_DOT_RING = 2              # its ring in the rail's colour
+STORAGE_DOT_INSET = 3             # from the button's top right corner
+STORAGE_SWITCH_PAD = 3            # around the segments of the Computers / Storage switch
+STORAGE_SWITCH_SEG_PAD = 14       # left and right inside a segment
+STORAGE_QUIT_W = 580              # the quit question
 SYNC_SOON_DAYS = 7          # a held file that goes within this many days shows its date in the warning colour
 
 # Help dialog
@@ -406,3 +413,19 @@ SUGGEST_RADIUS = 8
 SUGGEST_ROW_H = 28
 SUGGEST_ROW_GAP = 3
 SUGGEST_GAP = 4             # from the search field down to the popup
+
+# ---- storage sync dialogs (ui/storage_setup.py) ------------------------------------------------
+STATUS_BAD = "#e0705f"      # a line of the storage test that stops the set-up: a soft red
+STORAGE_JOIN_W = 720        # "Joining the library on the storage" dialog
+
+# Storage sync dialogs (ui/storage_dialogs.py)
+STORAGE_QUESTION_W = 760    # the question window
+STORAGE_PREVIEW_H = 230     # a photo preview in a question
+STORAGE_FACE_PX = 150       # the face in a "one face, two names" question
+STORAGE_BIG_LIST_H = 132    # the scrolling list of a big deletion
+STORAGE_CHECK_W = 520       # Check the storage
+STORAGE_CHECK_PATHS_H = 150  # the list "Show" unfolds
+STORAGE_CONFIRM_W = 460     # turn off / empty the storage's holding folder
+STORAGE_KEEP_W = 520        # What this computer keeps
+STORAGE_KEEP_TREE_H = 250   # its list of folders
+STORAGE_NAV_PX = 20         # the ‹ › of the question counter

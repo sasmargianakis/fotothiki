@@ -35,6 +35,8 @@ class VolumeMonitor(QObject):
     ):
         super().__init__(parent)
         self._reader = reader or volumes_mod.mounted_volumes
+        # Sync workers need the actual mount table even while a change notification is pending.
+        self.read_current = reader or (lambda: volumes_mod.mounted_volumes(fresh=True))
         self._volumes: list[Volume] = list(self._reader())
         self._thread: threading.Thread | None = None
         self._again = False

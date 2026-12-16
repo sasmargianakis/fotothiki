@@ -21,7 +21,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QLineEdit, QMessageBox,
 from .. import APP_NAME
 from ..backup import BackupManager
 from ..catalog import PhotoCatalog
-from ..core import folders, move, rename
+from ..core import cloud, folders, move, rename
 from ..editing import EditSession
 from ..foldersizes import FolderSizes
 from ..relay_guard import RelayGuard
@@ -239,10 +239,17 @@ class MoveActions(QObject):
         """The grid's "Cut": the selected photos."""
         self.cut(self._state.selection)
 
+    def _refused(self, paths, verb: str, into: Path | None = None) -> bool:
+        """True (and says why) when photos or folders that are on the storage only would be changed."""
+        text, more = cloud.refusal(paths, verb, into)
+        if text:
+            self._tell(text, more)
+        return bool(text)
+
     def cut(self, paths: list[Path]) -> None:
         """Mark ``paths`` to be moved by the next Paste. Cutting again replaces the cut."""
         paths = [Path(p) for p in paths]
-        if not paths or self._job is not None:
+        if not paths or self._job is not None or self._refused(paths, "moved"):
             return
         self._report = None  # the last result is gone with the next cut (and so is its Undo)
         self._state.set_cut(paths)
@@ -253,7 +260,7 @@ class MoveActions(QObject):
         """The folder tree's "Cut folder": mark a folder to be moved by the next Paste. Not a mapped folder."""
         folder = Path(folder)
         if (self._job is not None or folder in self._state.roots or not self._state.folder_available(folder)
-                or not folder.is_dir()):
+                or not folder.is_dir() or self._refused([folder], "moved")):
             return
         self._report = None
         self._state.set_cut_folder(folder)
@@ -446,7 +453,7 @@ class MoveActions(QObject):
 
     def rename_photo(self, photo: Path | None) -> None:
         """Ask for a new name for ``photo`` (and its partners), then rename them."""
-        if photo is None or self._job is not None or not Path(photo).is_file():
+        if photo is None or self._job is not None or self._refused([photo], "renamed") or not Path(photo).is_file():
             return
         photo = Path(photo)
         name = self._ask_rename(photo)
@@ -484,7 +491,7 @@ class MoveActions(QObject):
 
     # ---- running --------------------------------------------------------------------------------
     def _start(self, paths: list[Path], folder: Path, paste: bool) -> None:
-        if not paths or self._job is not None:
+        if not paths or self._job is not None or self._refused(paths, "moved", into=folder):
             return
         if not self._state.folder_available(folder) or not folder.is_dir():
             return
@@ -524,7 +531,9 @@ class MoveActions(QObject):
 
     # ---- moving a folder ------------------------------------------------------------------------
     def _start_folder(self, folder: Path, destination: Path) -> None:
-        if self._job is not None or not folder.is_dir() or not destination.is_dir():
+        if self._job is not None or self._refused([folder], "moved", into=destination):
+            return
+        if not folder.is_dir() or not destination.is_dir():
             return
         if folder in self._state.roots or self.paste_problem(destination):
             return
@@ -619,11 +628,14 @@ class MoveActions(QObject):
         if moved:
             self._apply(moved)
         state = self._state
-        if job.paste and not result.failed and not result.cancelled:
+        if job.paste and not result.failed and not result.cancelled and not result.retry:
             state.set_cut([])  # used up
         elif moved and state.cut_paths:  # what did not move (failed, cancelled) stays cut, to paste again
             gone = {s.source for s in moved}
-            state.set_cut([p for p in state.cut_paths if p not in gone])
+            pending = [p for p in state.cut_paths if p not in gone]
+            if job.paste:
+                pending.extend(result.retry)
+            state.set_cut(pending)
         self._report = None
         if moved:
             folder = job.folder
@@ -641,12 +653,17 @@ class MoveActions(QObject):
                 lines.append(f"and {len(result.detached) - _NAMES_SHOWN} more")
             self._tell(f"{_plural(len(result.detached), 'photo')} moved without its edits.",
                        "\n\n".join(lines) + "\n\nUndo brings the photo back to its edits.")
+        if result.retry and not result.failed:
+            self._tell("Some partners could not be moved back together.",
+                       "These files stayed in the source folder.\n\n" + ", ".join(p.name for p in result.retry[:_NAMES_SHOWN]))
         if result.failed:
             failed = [path for path, _why in result.failed]
             shown = ", ".join(p.name for p in failed[:_NAMES_SHOWN])
             if len(failed) > _NAMES_SHOWN:
                 shown += f" and {len(failed) - _NAMES_SHOWN} more"
             info = f"{shown}\n\nThey are still where they were."
+            if result.retry:
+                info += "\n\nSome partners could not be moved back and are still at the destination."
             edits = [f"{path.name}: {why}" for path, why in result.failed[:_NAMES_SHOWN]
                      if why.startswith("its edits")]
             if edits:

@@ -26,6 +26,7 @@ from .core import legacy, secrets, sshsetup
 from .core.backup_config import BackupConfig, FolderRef, FolderStats, resolve
 from .core.restic import Repo, Restic, ResticError, Snapshot
 from .core.sshsetup import HostCheck, HostKey, HostKeyChanged, SshError, SshTarget
+from .core.units import human_size  # noqa: F401 - other modules import it from here
 from .drives import VolumeMonitor
 from .relay_guard import RelayGuard
 
@@ -95,13 +96,6 @@ class ProbeResult:
     key: HostCheck | None = None  # set when the server's key needs the user's eyes: state "new" or "changed"
 
 
-def human_size(n: int) -> str:
-    size = float(n)
-    for unit in ("B", "KB", "MB", "GB", "TB"):
-        if size < 1000 or unit == "TB":
-            return f"{int(size)} {unit}" if unit == "B" else f"{size:.1f} {unit}"
-        size /= 1000
-    return f"{n} B"
 
 
 def group_runs(snapshots: Iterable[Snapshot]) -> list[Run]:

@@ -1091,6 +1091,117 @@ def _grab_sync(app, window, state, sync, shot: str, args):
     return image
 
 
+STORAGE_STOPS = ("missing", "empty", "no-library", "other-library", "login", "host", "full", "outdated", "newer")
+STORAGE_SHOTS = ("off", "on", "waiting", "syncing", "manual", "offline", "questions", "first-upload", "paused",
+                 "comparing", "join-waits", "quit", "computers") + STORAGE_STOPS
+
+
+def _make_fake_storage(state, tmp: Path, shot: str):
+    """A StorageSync with made-up state: nothing is contacted, nothing is read from a library, no timer runs."""
+    from datetime import datetime as dt
+    from datetime import timedelta
+
+    from fotothiki import storagesync as ss
+    from fotothiki.core import storage_config as sc
+    from fotothiki.core.storagesync import engine as eng
+
+    on = shot not in ("off", "computers")
+    cfg = sc.StorageConfig(file_path=tmp / "storage.json", enabled=on, kind=sc.KIND_S3 if on else "",
+                           device_name="Studio PC")
+    storage = ss.StorageSync(state.drives, cfg, autostart=False)
+    today = dt.now().replace(hour=14, minute=32, second=0, microsecond=0)
+    kwargs: dict = {"state": ss.IDLE, "last_sync": today}
+    run = None
+    problems = {"missing": eng.MISSING, "empty": eng.EMPTY, "no-library": eng.NO_LIBRARY,
+                "other-library": eng.OTHER_LIBRARY, "login": ss.P_LOGIN, "host": ss.P_HOST, "full": ss.P_FULL,
+                "outdated": eng.OUTDATED, "newer": eng.NEWER}
+    if shot in ("waiting", "syncing", "manual", "offline", "quit"):
+        kwargs["waiting"] = 12
+    if shot == "waiting":
+        pass
+    elif shot == "syncing":
+        kwargs["state"] = ss.SYNCING
+        run = ss.Run(eng.MOVING, 4, 12, 410_000_000, 1_000_000_000, "Family/2026/DSC04417.JPG", eng.DOWN, 9_500_000.0,
+                     52.0)
+    elif shot == "manual":
+        kwargs["automatic"] = False
+        kwargs["last_sync"] = (today - timedelta(days=1)).replace(hour=19, minute=5)
+    elif shot == "offline":
+        kwargs["problem"] = ss.P_OFFLINE
+    elif shot == "questions":
+        kwargs["questions"] = 3
+    elif shot in ("first-upload", "paused"):
+        kwargs.update(joining=True, first_upload=True, last_sync=None)
+        if shot == "first-upload":
+            kwargs["state"] = ss.SYNCING
+            run = ss.Run(eng.MOVING, 3_180, 48_112, 12_800_000_000, 205_000_000_000,
+                         "Trips/2026/01-12-2026 Harbour/A7C02104.ARW", eng.UP, 10_900_000.0, 17_400.0)
+        else:
+            kwargs["paused"] = True
+    elif shot == "comparing":
+        kwargs.update(state=ss.COMPARING, joining=True, last_sync=None)
+        run = ss.Run(eng.COMPARING, 21_400, 48_112, 0, 0, "Trips/2026/01-12-2026 Harbour/A7C02104.ARW")
+    elif shot == "join-waits":
+        kwargs.update(joining=True, join_waits=True, last_sync=None)
+    elif shot in problems:
+        kwargs["problem"] = problems[shot]
+        kwargs["waiting"] = 214 if shot == "full" else 0
+    if shot == "off":
+        kwargs = {"state": ss.OFF}
+    held_store = ss.HeldStats(57, 2_100_000_000)
+    storage._status = ss.Status(**kwargs)
+    storage._run = run
+    if on:
+        storage._storage = ss.StorageInfo(sc.KIND_S3, "S3", "s3.example.com · photos/library", 48_112, 205_000_000_000,
+                                          held_store, 30, connected=shot not in ("offline", "login", "host"))
+        storage._library = ss.LibraryInfo(Path("/studio/Photos"), "~/Pictures/Photos", True, 48_112, 205_000_000_000,
+                                          "everything", ss.HeldStats(312, 7_400_000_000))
+        storage._devices = [ss.DeviceRow("a", "Studio PC", today, True),
+                            ss.DeviceRow("b", "Laptop", today.replace(hour=13, minute=50)),
+                            ss.DeviceRow("c", "Phone", dt(2026, 12, 9, 22, 14))]
+    return storage
+
+
+def _grab_storage(app, window, state, storage, shot: str):
+    """Show the Storage view (or the quit question) with made-up data and grab it. Nothing is started."""
+    page = window.content.sync_page
+    state.set_page("sync")
+    window.resize(1400, 900)
+    page._on_switch("computers" if shot == "computers" else "storage")  # as if the owner had pressed it
+    storage.changed.emit()
+    if storage._run is not None:
+        storage.progressChanged.emit(storage._run)
+    _spin(app, lambda: False, 0.4)
+    if shot == "quit":
+        dialog = window.make_quit_dialog(12)
+        dialog.show()
+        _spin(app, lambda: False, 0.4)
+        image = dialog.grab().toImage()
+        dialog.close()
+        return image
+    return window.grab().toImage()
+
+
+def _show_from_previews(originals: Path, root: Path, tmp: Path) -> None:
+    """Photos under ``originals`` show in ``root`` from previews made here, as storage sync would leave them."""
+    from fotothiki.core import cloud, library as lib, preview
+    from fotothiki.ui import main_window as mw
+
+    shown = {}
+    for file in sorted(originals.rglob("*")):
+        if file.is_file() and lib.is_image(file):
+            rel = file.relative_to(originals).as_posix()
+            out = tmp / "previews" / f"{len(shown)}.png"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(preview.make(file))
+            shown[rel] = str(out)
+
+    def refresh(self, *_args) -> None:
+        if cloud.set_shown(root, shown):
+            self._on_sync_changed_paths([], from_storage=True)
+
+    mw.MainWindow._refresh_cloud = refresh
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -1104,6 +1215,8 @@ def main() -> int:
     parser.add_argument("--search", default="", metavar="TEXT", help="filter by file name")
     parser.add_argument("--scale", type=float, metavar="F", help="QT_SCALE_FACTOR, for a HiDPI render")
     parser.add_argument("--cache", type=Path, metavar="DIR", help="thumbnail cache folder (default: a temp dir)")
+    parser.add_argument("--cloud", type=Path, metavar="DIR",
+                        help="originals laid out as in --folder that this computer shows from previews only")
     parser.add_argument("--single", metavar="NAME", help="open this file (in the opened folder) in single view")
     parser.add_argument("--edits", metavar="JSON", help='edit settings to apply, e.g. \'{"shadows":60}\' (not saved)')
     parser.add_argument("--scroll-panel", action="store_true",
@@ -1193,6 +1306,9 @@ def main() -> int:
                         help="show the Sync page with made-up data (no ssh, no Unison, no holding folder is touched)")
     parser.add_argument("--sync-shot", choices=SYNC_SHOTS,
                         help="grab the Sync page or one of its dialogs with made-up data: " + ", ".join(SYNC_SHOTS))
+    parser.add_argument("--storage-shot", choices=STORAGE_SHOTS,
+                        help="grab the Storage view of the Sync page (or the quit question) with made-up data: "
+                             + ", ".join(STORAGE_SHOTS))
     parser.add_argument("--other-scan", choices=OTHER_SCAN_SHOTS,
                         help="show the People tab (or its dialog) for the other computer's scan, with made-up data "
                              "(no network, no real record): " + ", ".join(OTHER_SCAN_SHOTS))
@@ -1251,7 +1367,8 @@ def main() -> int:
             settings.setValue("library/root_refs", json.dumps(fakes))
         drives = None
         sync_shot = args.sync_shot or ("page" if args.sync_page else None)
-        if sync_shot:
+        fake_sync_shot = sync_shot or ("page" if args.storage_shot else None)
+        if fake_sync_shot:
             # Made-up data only. HOME becomes a temp folder, so "~/Pictures/Photos" is drawn without a
             # real folder, the real library, ssh, Unison or any holding folder ever being looked at.
             os.environ["HOME"] = str(Path(tmp) / "home")
@@ -1260,7 +1377,7 @@ def main() -> int:
             (mount / "Photos").mkdir(parents=True)
             os.environ["FOTOTHIKI_SHOT_MOUNT"] = str(mount)
             os.environ["FOTOTHIKI_SYNC_STATE"] = str(Path(tmp) / "unison-state")
-            plugged = [] if sync_shot == "away" else [Volume(mount, "2TBnvme", "fake-uuid-2tb", True)]
+            plugged = [] if fake_sync_shot == "away" else [Volume(mount, "2TBnvme", "fake-uuid-2tb", True)]
             drives = VolumeMonitor(lambda: list(plugged), watch=False)
         if args.import_card is not None:
             card_volume = Volume(args.import_card.resolve(), args.import_card_name, "fake-card", True)
@@ -1288,9 +1405,13 @@ def main() -> int:
             atexit.register(galleries.shutdown)  # whatever way the run ends, no worker outlives the manager
         backup = BackupManager(state.drives, BackupConfig(file_path=Path(tmp) / "backup.json"),
                                protected=lambda: state.roots)
-        sync = _make_fake_sync(state, Path(tmp), sync_shot, Path(tmp) / "media" / "2TBnvme") if sync_shot else None
+        sync = (_make_fake_sync(state, Path(tmp), fake_sync_shot, Path(tmp) / "media" / "2TBnvme")
+                if fake_sync_shot else None)
+        storage = _make_fake_storage(state, Path(tmp), args.storage_shot) if args.storage_shot else None
         people = _make_other_scan_people(state, Path(tmp)) if args.other_scan else None
-        window = MainWindow(state, session, backup, galleries, sync=sync, people=people)
+        if args.cloud is not None and args.folder is not None:
+            _show_from_previews(args.cloud.resolve(), args.folder.resolve(), Path(tmp))
+        window = MainWindow(state, session, backup, galleries, sync=sync, people=people, storage=storage)
         if args.panel_width:
             state.set_folder_panel_width(args.panel_width)
         for path in args.backup_include:
@@ -1423,6 +1544,9 @@ def main() -> int:
             _show_other_scan(app, window, args.other_scan)
         if args.other_scan in ("dialog", "problem"):
             image = _grab_other_scan_dialog(app, window, args.other_scan)
+        elif args.storage_shot:
+            _inject_sync_sizes(window)
+            image = _grab_storage(app, window, state, storage, args.storage_shot)
         elif sync_shot:
             image = _grab_sync(app, window, state, sync, sync_shot, args)
         elif args.backup_dialog or args.restore_dialog:

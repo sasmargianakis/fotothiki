@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,12 +26,12 @@ def is_raw(path: Path) -> bool:
     return path.suffix.lower() in RAW_EXTENSIONS
 
 
-def _browsable_dir(entry: os.DirEntry) -> bool:
+def _browsable_dir(entry: os.DirEntry, *, follow_symlinks: bool = True) -> bool:
     name = entry.name
     if name.startswith(".") or name.lower().endswith(_PACKAGE_SUFFIXES):
         return False
     try:
-        return entry.is_dir()
+        return entry.is_dir(follow_symlinks=follow_symlinks)
     except OSError:
         return False
 
@@ -52,17 +53,33 @@ def folder_sort_key(name: str) -> str:
     return name.lower()
 
 
-def list_subfolders(folder: Path) -> list[Path]:
-    """Direct child folders, hidden ones excluded, sorted case-insensitively (day folders by their date)."""
+def list_subfolders(folder: Path, *, follow_symlinks: bool = True,
+                    cancelled: Callable[[], bool] | None = None) -> list[Path]:
+    """Direct child folders, hidden ones excluded, sorted case-insensitively (day folders by their date).
+    Folders whose photos are all on the storage only (shown from previews) are listed although they may not
+    exist here."""
+    from . import cloud
+
     try:
         with os.scandir(folder) as it:
-            dirs = [Path(e.path) for e in it if _browsable_dir(e)]
+            dirs = []
+            for entry in it:
+                if cancelled is not None and cancelled():
+                    return []
+                if _browsable_dir(entry, follow_symlinks=follow_symlinks):
+                    dirs.append(Path(entry.path))
     except OSError:
-        return []
+        dirs = []
+    seen = {d.name for d in dirs}
+    dirs += [d for d in cloud.subfolders(folder) if d.name not in seen and (follow_symlinks or not d.is_symlink())]
     return sorted(dirs, key=lambda p: folder_sort_key(p.name))
 
 
 def has_subfolders(folder: Path) -> bool:
+    from . import cloud
+
+    if cloud.subfolders(folder):
+        return True
     try:
         with os.scandir(folder) as it:
             return any(_browsable_dir(e) for e in it)
@@ -88,8 +105,9 @@ def format_label(path: Path) -> str:
     return "JPG" if ext == "JPEG" else ext
 
 
-def scan_photos(folder: Path, recursive: bool = False) -> list[PhotoInfo]:
-    """Photos in ``folder`` (and below it when ``recursive``), sorted by name."""
+def scan_photos(folder: Path, recursive: bool = False, *, follow_file_symlinks: bool = True,
+                cancelled: Callable[[], bool] | None = None) -> list[PhotoInfo]:
+    """Photos sorted by name. Recursive walks never descend into directory symlinks."""
     found: list[PhotoInfo] = []
     stack = [Path(folder)]
     while stack:
@@ -97,20 +115,32 @@ def scan_photos(folder: Path, recursive: bool = False) -> list[PhotoInfo]:
         try:
             with os.scandir(current) as it:
                 for entry in it:
+                    if cancelled is not None and cancelled():
+                        return []
                     if entry.name.startswith("."):
                         continue
                     path = Path(entry.path)
                     try:
-                        if recursive and _browsable_dir(entry):
+                        if recursive and _browsable_dir(entry, follow_symlinks=False):
                             stack.append(path)
-                        elif is_image(path) and entry.is_file():
-                            st = entry.stat()
+                        elif is_image(path) and entry.is_file(follow_symlinks=follow_file_symlinks):
+                            st = entry.stat(follow_symlinks=follow_file_symlinks)
                             found.append(PhotoInfo(path, path.stem, format_label(path),
                                                    st.st_mtime_ns, st.st_size))
                     except OSError:
                         continue
         except OSError:
             continue
+    from . import cloud
+
+    for path, preview in cloud.photos_in(folder, recursive):  # on the storage only: shown from previews
+        if cancelled is not None and cancelled():
+            return []
+        try:
+            st = os.stat(preview)
+        except OSError:
+            continue
+        found.append(PhotoInfo(path, path.stem, format_label(path), st.st_mtime_ns, 0))
     return sort_photos(found, "name", False)
 
 

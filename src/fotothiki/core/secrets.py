@@ -1,7 +1,8 @@
-"""Where the backup repository password is kept. No Qt in this module.
+"""Where the backup repository password and the storage logins are kept. No Qt in this module.
 
 The macOS Keychain or the Linux Secret Service when available, else a private JSON file in the settings
-folder. The secret never goes on a command line: it travels on stdin.
+folder. The secret never goes on a command line: it travels on stdin. On a phone the app hands its own store
+to ``use_store`` (the Android Keystore); then that store is the only one, with no fallback to a file.
 """
 
 from __future__ import annotations
@@ -12,6 +13,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import legacy
@@ -27,13 +30,35 @@ _TIMEOUT = 20
 _force_file = False
 
 
+@dataclass(frozen=True)
+class Store:
+    """A store the platform supplies: ``get`` returns None for a name it does not hold."""
+
+    get: Callable[[str], str | None]
+    put: Callable[[str, str], None]
+    delete: Callable[[str], None]
+    label: str
+
+
+_store: Store | None = None
+
+
+def use_store(store: Store | None) -> None:
+    """Keep every secret in ``store`` from now on (None goes back to the system's own stores). Its errors are
+    not caught: a phone has no safe file to fall back to."""
+    global _store
+    _store = store
+
+
 def _secrets_file() -> Path:
     override = os.environ.get("FOTOTHIKI_SECRETS_FILE")
     return Path(override) if override else config_dir() / "secrets.json"
 
 
 def backend() -> str:
-    """``"keychain"``, ``"secret-service"`` or ``"file"``."""
+    """``"platform"``, ``"keychain"``, ``"secret-service"`` or ``"file"``."""
+    if _store is not None:
+        return "platform"
     if os.environ.get("FOTOTHIKI_SECRETS_FILE") or _force_file:
         return "file"
     if sys.platform == "darwin" and os.path.exists(_SECURITY):
@@ -44,6 +69,8 @@ def backend() -> str:
 
 
 def backend_label() -> str:
+    if _store is not None:
+        return _store.label
     return {
         "keychain": "the macOS Keychain",
         "secret-service": "the system keyring",
@@ -63,7 +90,8 @@ def _file_read() -> dict[str, str]:
 
 def _file_write(data: dict[str, str]) -> None:
     path = _secrets_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.parent.exists():
+        path.parent.mkdir(parents=True, mode=0o700)  # a folder we make is private from the start
     # mkstemp creates the file 0600, so the secret is never readable by others, even briefly.
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".secrets-")
     try:
@@ -212,6 +240,8 @@ def _delete_legacy(kind: str, name: str) -> None:
 
 
 def get_secret(name: str) -> str | None:
+    if _store is not None:
+        return _store.get(name)
     kind = backend()
     if kind != "file":
         try:
@@ -229,6 +259,9 @@ def get_secret(name: str) -> str | None:
 
 
 def set_secret(name: str, value: str) -> None:
+    if _store is not None:
+        _store.put(name, value)
+        return
     kind = backend()
     if kind != "file":
         try:
@@ -245,6 +278,9 @@ def set_secret(name: str, value: str) -> None:
 
 
 def delete_secret(name: str) -> None:
+    if _store is not None:
+        _store.delete(name)
+        return
     kind = backend()
     if kind != "file":
         try:

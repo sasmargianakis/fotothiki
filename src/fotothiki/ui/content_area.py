@@ -135,6 +135,7 @@ class ContentArea(QFrame):
         parent: QWidget | None = None,
         people=None,
         tags=None,
+        storage=None,
     ):
         super().__init__(parent)
         self._state = state
@@ -256,7 +257,7 @@ class ContentArea(QFrame):
         self.duplicates_page = DuplicatesPage(state, self.duplicates, session)
 
         self.sync = sync or SyncManager(state.drives, parent=self)
-        self.sync_page = SyncPage(state, self.sync, sizes)
+        self.sync_page = SyncPage(state, self.sync, sizes, storage=storage)
 
         self._pages = transparent(QStackedWidget())
         self._pages.addWidget(grid_page)

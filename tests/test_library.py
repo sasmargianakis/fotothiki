@@ -31,6 +31,26 @@ def test_recursive_versus_flat(tmp_path):
     assert scanned(tmp_path, True) == ["inner.jpg", "leaf.arw", "top.jpg"]
 
 
+def test_recursive_scan_does_not_reenter_the_same_folder_through_links(tmp_path, monkeypatch):
+    child = tmp_path / "album"
+    child.mkdir()
+    (child / "a.jpg").touch()
+    for name in ("back", "again"):
+        (child / name).symlink_to(tmp_path, target_is_directory=True)
+    real = library.os.scandir
+    visits = []
+
+    def bounded(folder):
+        visits.append(folder)
+        assert len(visits) <= 2
+        return real(folder)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(library.os, "scandir", bounded)
+        assert scanned(tmp_path, True) == ["a.jpg"]
+    assert visits == [tmp_path, child]
+
+
 def test_package_folders_are_skipped(tmp_path):
     touch(tmp_path, "Photos.photoslibrary/x.jpg", "Some.app/y.jpg", "real/z.jpg")
     assert [p.name for p in library.list_subfolders(tmp_path)] == ["real"]

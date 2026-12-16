@@ -8,6 +8,7 @@ back to a permanent delete. Tests replace ``move_to_trash`` so they never touch 
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from PySide6.QtCore import QFile
@@ -23,13 +24,20 @@ def move_to_trash(path: Path | str) -> bool:
     return bool(result[0] if isinstance(result, tuple) else result)
 
 
-def trash_sidecar(photo: Path) -> None:
-    """Move a photo's edits file to the Trash too (and remove the emptied ``.fotothiki`` folder). A sidecar left
-    behind is harmless, so there is no message for it."""
-    sidecar = sidecar_path(photo)
-    if sidecar.exists():
-        move_to_trash(sidecar)
-        try:
-            sidecar.parent.rmdir()
-        except OSError:
-            pass
+def trash_sidecar(photo: Path) -> bool:
+    """Move a photo's edits file to the Trash too (and remove the emptied ``.fotothiki`` folder). True when
+    there is none left next to the photo's old place; False when it could not be moved and is still there: its
+    settings would wait for the next photo given that name, so the caller tells the owner."""
+    try:
+        sidecar = sidecar_path(photo)
+        if not os.path.lexists(sidecar):
+            return True
+        if not move_to_trash(sidecar):
+            return False
+    except OSError:
+        return False
+    try:
+        sidecar.parent.rmdir()
+    except OSError:
+        pass
+    return True

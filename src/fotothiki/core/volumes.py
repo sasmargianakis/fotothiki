@@ -29,11 +29,11 @@ class Volume:
 # Public API
 
 
-def mounted_volumes() -> list[Volume]:
+def mounted_volumes(*, fresh: bool = False) -> list[Volume]:
     """The volumes mounted now, read from the mount table only. Internal ones may be missing."""
     try:
         if sys.platform == "darwin":
-            return _macos_volumes()
+            return _macos_volumes(fresh=fresh)
         if sys.platform.startswith("linux"):
             return _linux_volumes()
     except OSError:
@@ -128,10 +128,10 @@ def _parse_internal(plist_bytes: bytes) -> bool:
     return isinstance(data, dict) and bool(data.get("Internal", False))
 
 
-def _diskutil_info(mount: Path, dev: int) -> tuple[str, str, bool]:
+def _diskutil_info(mount: Path, dev: int, *, fresh: bool = False) -> tuple[str, str, bool]:
     """``(uuid, label, internal)`` for a mount point."""
     key = (str(mount), dev)
-    if key in _diskutil_cache:
+    if not fresh and key in _diskutil_cache:
         return _diskutil_cache[key]
     try:
         out = subprocess.run(
@@ -148,7 +148,7 @@ def _diskutil_info(mount: Path, dev: int) -> tuple[str, str, bool]:
     return info
 
 
-def _macos_volumes() -> list[Volume]:
+def _macos_volumes(*, fresh: bool = False) -> list[Volume]:
     root = Path("/Volumes")
     vols: list[Volume] = []
     try:
@@ -164,7 +164,7 @@ def _macos_volumes() -> list[Volume]:
             dev = os.stat(mount).st_dev
         except OSError:
             continue
-        uuid, label, internal = _diskutil_info(mount, dev)
+        uuid, label, internal = _diskutil_info(mount, dev, fresh=fresh)
         if internal:
             continue  # built-in disks are always there; only volumes that can go away matter here
         vols.append(Volume(mount, label or mount.name, uuid, True))

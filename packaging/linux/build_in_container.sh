@@ -17,7 +17,7 @@ apt-get update -qq
 apt-get install -y -qq --no-install-recommends python3.13 python3.13-venv libpython3.13 binutils file curl libegl1 libgl1 libglib2.0-0 libxkbcommon0 libdbus-1-3 libfontconfig1 libxcb-cursor0 >/dev/null
 mkdir -p /pybin && ln -s /usr/bin/python3.13 /pybin/python3 && export PATH=/pybin:$PATH
 python3 --version; ldd --version | head -1
-mkdir /work && cd /src && tar cf - --exclude=./.git --exclude=./.venv --exclude=./build --exclude=./dist . | tar xf - -C /work && cd /work
+mkdir /work && cd /src && tar cf - --exclude=./.git --exclude=./.venv --exclude=./build --exclude=./dist --exclude=./mobile . | tar xf - -C /work && cd /work
 bash packaging/linux/build_appimage.sh > /out/build.log 2>&1 || { tail -30 /out/build.log; exit 1; }
 cp dist/Fotothiki-*.AppImage dist/SHA256SUMS /out/
 I=build/appimage/Fotothiki.AppDir/usr/lib/fotothiki/_internal

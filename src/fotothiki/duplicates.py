@@ -9,6 +9,7 @@ the move can be stopped. Photos only ever go to the Trash, with their edits file
 from __future__ import annotations
 
 import os
+import stat
 import threading
 import time
 import traceback
@@ -71,6 +72,8 @@ class DuplicateManager(QObject):
         self._vanished: list[Path] = []
         self._changed: list[Path] = []
         self._failed: list[Path] = []
+        self.sidecars_left: list[Path] = []  # photos that went to the Trash while their edits file could not
+        self._keepers: dict[Path, tuple[list[PhotoInfo], bool]] = {}
         self._processed = 0
         self._to_move = 0
         self._timer = QTimer(self)
@@ -224,6 +227,8 @@ class DuplicateManager(QObject):
         self._moving = True
         self._stop = False
         self._moved, self._vanished, self._changed, self._failed = [], [], [], []
+        self.sidecars_left = []
+        self._keepers = self.marks.keepers(photos)
         self._processed = 0
         self._to_move = len(photos)
         self.moveStarted.emit()
@@ -250,18 +255,42 @@ class DuplicateManager(QObject):
         path = photo.path
         self._processed += 1
         try:
-            size = os.stat(path).st_size
+            current = os.lstat(path)
         except OSError:
             self._vanished.append(path)  # not there any more: nothing to move, and its row goes
             return
-        if size != photo.size:
-            self._changed.append(path)  # not the file that was scanned: left alone, and its row goes
+        if (not stat.S_ISREG(current.st_mode) or current.st_size != photo.size
+                or current.st_mtime_ns != photo.mtime_ns or not self._keeper_ok(photo, current)):
+            # not the file that was scanned, or nothing is left that still matches it: left alone, row goes
+            self._changed.append(path)
             return
         if trashmod.move_to_trash(path):
             self._moved.append(path)
-            trashmod.trash_sidecar(path)
+            if not trashmod.trash_sidecar(path):
+                self.sidecars_left.append(path)
         else:
             self._failed.append(path)
+
+    def _keeper_ok(self, photo: PhotoInfo, current: os.stat_result) -> bool:
+        """A keeper must survive moving the marked photo. Never follow a link to prove that it will."""
+        keepers, identical = self._keepers.get(photo.path, ([], False))
+        for keeper in keepers:
+            try:
+                st = os.lstat(keeper.path)
+                if not stat.S_ISREG(st.st_mode) or st.st_size != keeper.size or st.st_mtime_ns != keeper.mtime_ns:
+                    continue
+                if identical:
+                    digest = dup._sha1(keeper.path)
+                    if digest is None or st.st_size != photo.size or digest != dup._sha1(photo.path):
+                        continue
+                elif not os.access(keeper.path, os.R_OK):
+                    continue
+                # Hashing large photos takes time. Either name could now be a link or a different file.
+                if os.path.samestat(st, os.lstat(keeper.path)) and os.path.samestat(current, os.lstat(photo.path)):
+                    return True
+            except OSError:
+                continue
+        return False
 
     def _finish_move(self) -> None:
         self._timer.stop()

@@ -37,11 +37,13 @@ from ..sync import (
     ABSENT, AWAY, CONNECTED, DRIVE, IDLE, LOCAL, PREVIEW, PROBLEM, REMOTE, UNSET, CANCELLING, CHECKING, RUNNING,
     Location, PairInfo, SyncManager, SyncOutcome,
 )  # fmt: skip
+from . import storage_format as sfmt
 from . import sync_format as fmt
 from .backup_page import Row
 from .backup_page import _style_sheet as backup_style_sheet
 from .backup_widgets import ElidedLabel, role_label, set_role
 from .icons import icon
+from .storage_page import StoragePage, ViewSwitch
 from .sync_dialogs import (
     ConflictDialog,
     EmptyHeldDialog,
@@ -323,11 +325,24 @@ class PairRow(Row):
 
 # ---------------------------------------------------------------------------------------------
 class SyncPage(QWidget):
+    # The windows of the Storage view belong to other code: the page only says a button or link was pressed.
+    setupRequested = Signal()
+    joinRequested = Signal()
+    questionsRequested = Signal()
+    heldRequested = Signal(str)  # "storage" (this computer's own holding folder opens here)
+    emptyRequested = Signal(str)
+    settingsRequested = Signal()
+    loginRequested = Signal()
+
     def __init__(self, state: AppState, sync: SyncManager, sizes: FolderSizes | None = None,
-                 parent: QWidget | None = None):
+                 parent: QWidget | None = None, storage=None):
         super().__init__(parent)
         self._state = state
         self._sync = sync
+        self._storage = storage
+        self._view = sfmt.VIEW_COMPUTERS
+        self._view_chosen = False  # the owner pressed the switch: the default no longer applies
+        self.storage_page: StoragePage | None = None
         self._sizes = sizes
         self._looked = False
         self._dialog: QDialog | None = None
@@ -352,6 +367,9 @@ class SyncPage(QWidget):
         body.addWidget(self.main)
         body.addWidget(self.preview_box)
         body.addWidget(self.progress_box)
+        if storage is not None:
+            self.storage_page = self._build_storage(storage)
+            body.addWidget(self.storage_page)
         body.addStretch(1)
 
         content = transparent(QWidget())
@@ -421,7 +439,14 @@ class SyncPage(QWidget):
         self.settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.settings_button.clicked.connect(self.show_settings_dialog)
         header = QHBoxLayout()
+        header.setSpacing(16)
         header.addWidget(title)
+        self.switch: ViewSwitch | None = None
+        if self._storage is not None:
+            self.switch = ViewSwitch()
+            self.switch.set_view(self._view)
+            self.switch.viewChanged.connect(self._on_switch)
+            header.addWidget(self.switch)
         header.addStretch(1)
         header.addWidget(self.settings_button)
         box.addLayout(header)
@@ -597,11 +622,155 @@ class SyncPage(QWidget):
         box_w.setVisible(False)
         return box_w
 
+    def _build_storage(self, storage) -> StoragePage:
+        page = StoragePage(storage)
+        page.viewRequested.connect(self._on_switch)
+        page.heldRequested.connect(self._on_held_requested)
+        page.emptyRequested.connect(self._on_empty_requested)
+        page.setupRequested.connect(self.setupRequested)
+        page.joinRequested.connect(self.joinRequested)
+        page.questionsRequested.connect(self.questionsRequested)
+        page.settingsRequested.connect(self.settingsRequested)
+        page.loginRequested.connect(self.loginRequested)
+        for signal, which in ((page.setupRequested, "setup"), (page.joinRequested, "join"),
+                              (page.questionsRequested, "questions"), (page.settingsRequested, "settings"),
+                              (page.loginRequested, "login"), (page.keepRequested, "keep")):
+            signal.connect(lambda which=which: self.show_storage_dialog(which))  # looked up when pressed
+        storage.freedFinished.connect(self._on_freed)
+        storage.joinReady.connect(lambda _summary: self.show_storage_dialog("join") if self.isVisible() else None)
+        page.setVisible(False)
+        storage.changed.connect(self._on_storage_change)
+        return page
+
+    # ---- the switch: Computers and drive | Storage ---------------------------------------------------
+    def view(self) -> str:
+        return self._view
+
+    def set_view(self, view: str) -> None:
+        """Show "computers" (today's page) or "storage". Without a storage manager there is only the first."""
+        self._take_view(view)
+        if self._looked:
+            self.refresh()
+        else:
+            self._refresh_mode()
+
+    def _take_view(self, view: str) -> None:
+        if self.storage_page is None:
+            view = sfmt.VIEW_COMPUTERS
+        self._view = view
+        for switch in (self.switch, self.storage_page.switch if self.storage_page is not None else None):
+            if switch is not None:
+                switch.set_view(view)
+
+    def _on_switch(self, view: str) -> None:
+        self._view_chosen = True
+        self.set_view(view)
+
+    def _on_storage_change(self) -> None:
+        """Until the owner picks a side, the page shows the Storage view once storage sync is on."""
+        if self._view_chosen or self._storage is None:
+            return
+        want = sfmt.VIEW_STORAGE if self._storage.config.enabled else sfmt.VIEW_COMPUTERS
+        if want != self._view:
+            self.set_view(want)
+
+    def _on_held_requested(self, key: str) -> None:
+        if key == "local":
+            self.show_held_dialog(LOCAL, "this computer")
+        else:
+            self.heldRequested.emit(key)
+            self.show_storage_dialog("held")
+
+    def _on_empty_requested(self, key: str) -> None:
+        if key == "local":
+            self.show_empty_dialog(LOCAL, "this computer")
+        else:
+            self.emptyRequested.emit(key)
+            self.show_storage_dialog("empty")
+
+    # ---- the windows of storage sync ----------------------------------------------------------------
+    def make_storage_dialog(self, which: str) -> QDialog | None:
+        """The window behind a button of the Storage view. None: there is nothing to show."""
+        from . import storage_dialogs as sd
+        from . import storage_setup as ss
+
+        storage = self._storage
+        if which == "setup":
+            return ss.SetupDialog(storage, self)
+        if which == "login":
+            return ss.LoginDialog(storage, self)
+        if which == "join":
+            dialog = ss.JoinDialog(storage, self)
+            dialog.keepRequested.connect(lambda: setattr(self, "_storage_next", "keep"))
+            return dialog
+        if which == "keep":
+            return sd.KeepDialog(storage, self)
+        if which == "questions":
+            return sd.QuestionsDialog(storage, self) if storage.questions() else None
+        if which == "held":
+            return sd.StorageHeldDialog(storage, self)
+        if which == "check":
+            return sd.CheckDialog(storage, self)
+        if which == "turn-off":
+            return sd.TurnOffDialog(self)
+        if which == "empty":
+            info = storage.storage()
+            held_now = info.held if info is not None else None
+            if held_now is None or not held_now.files:
+                return None
+            dialog = sd.EmptyStorageHeldDialog(held_now.files, sfmt.size_text(held_now.size), storage.config.hold_days, self)
+            dialog.batches = held_now.batches  # freeze the names behind these totals before opening the dialog
+            return dialog
+        if which == "settings":
+            dialog = sd.StorageSettingsDialog(storage, self)
+            for signal, then in ((dialog.loginRequested, "login"), (dialog.checkRequested, "check"),
+                                 (dialog.turnOffRequested, "turn-off")):
+                signal.connect(lambda then=then, dialog=dialog: (setattr(self, "_storage_next", then), dialog.apply_and_close()))
+            return dialog
+        return None
+
+    def _on_freed(self, result) -> None:
+        """Folders left this computer; the files that could not go yet are said once."""
+        kept = getattr(result, "kept", ())
+        if not kept or not self.isVisible():
+            return
+        from . import storage_dialogs as sd
+
+        dialog = sd.KeptNoteDialog(len(kept), self)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+
+    def show_storage_dialog(self, which: str) -> None:
+        """Open one window of storage sync and act on how it was closed. One window at a time."""
+        if self._storage is None or self._dialog is not None:
+            return
+        dialog = self.make_storage_dialog(which)
+        if dialog is None:
+            return
+        self._storage_next = ""
+        self._dialog = dialog
+        try:
+            accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        finally:
+            self._dialog = None
+            dialog.deleteLater()
+        if accepted and which == "empty":
+            self._storage.empty_held(list(dialog.batches))
+        elif accepted and which == "turn-off":
+            self._storage.turn_off()
+        then, self._storage_next = self._storage_next, ""
+        if then:  # a link in the settings: its window opens once the settings are closed
+            self.show_storage_dialog(then)
+
     # ---- public --------------------------------------------------------------------------------
     def refresh(self) -> None:
         """Bring every part up to date with the manager (the first call is what makes the page look at it)."""
         first = not self._looked
         self._looked = True
+        if first and self._storage is not None and not self._view_chosen and self._storage.config.enabled:
+            self._take_view(sfmt.VIEW_STORAGE)  # on: the Storage view is where it opens
         self._refresh_mode()
         self._refresh_tool()
         self._refresh_locations()
@@ -644,11 +813,16 @@ class SyncPage(QWidget):
     # ---- which part is showing --------------------------------------------------------------------
     def _refresh_mode(self) -> None:
         state = self._sync.state
+        computers = self._view == sfmt.VIEW_COMPUTERS
         preview = state == PREVIEW
         running = state in (RUNNING, CANCELLING, CHECKING) or (state == CANCELLING)
-        self.main.setVisible(not preview and not running)
-        self.preview_box.setVisible(preview)
-        self.progress_box.setVisible(running)
+        self.main.setVisible(computers and not preview and not running)
+        self.preview_box.setVisible(computers and preview)
+        self.progress_box.setVisible(computers and running)
+        if self.storage_page is not None:
+            self.storage_page.setVisible(not computers)
+            if not computers:
+                self.storage_page.refresh()
         if preview:
             self._refresh_preview()
         if running:

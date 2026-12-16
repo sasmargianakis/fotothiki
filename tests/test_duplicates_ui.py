@@ -3,6 +3,7 @@ Trash. Everything runs off-screen on folders of generated pictures; ``trash.move
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from pathlib import Path
@@ -693,3 +694,141 @@ def test_the_manager_alone(qapp, tmp_path):
     (row,) = manager.marks.rows(dm.KEY_IDENTICAL)
     assert manager.dims(row.original) == (64, 48)
     manager.shutdown()
+
+
+# ---- the keeper is checked again at the moment of trashing (review #26) ------------------------------------
+
+def test_a_symlink_is_not_a_copy_of_its_target(qapp, state, tmp_path, make_window, asked, fake_trash):
+    lib = tmp_path / "lib"
+    target = lib / "Z.jpg"
+    save(target, seed=1)
+    (lib / "A.jpg").symlink_to(target.name)
+    page, manager = scan_via_menu(qapp, make_window(lib), state)
+    page.move_button.click()
+    wait_until(qapp, lambda: not manager.moving)
+    assert not fake_trash.moved and not asked.questions
+    assert target.is_file() and (lib / "A.jpg").is_file()
+    assert page.model.rowCount() == 0
+
+
+@pytest.mark.parametrize("replace_keeper", [True, False])
+def test_symlink_substitution_after_scanning_spares_the_photo_and_edits(
+        qapp, state, tmp_path, make_window, asked, fake_trash, replace_keeper):
+    lib = identical_folder(tmp_path, folders=1, per=2)
+    keeper, marked = lib / "f0/x0.jpg", lib / "f0/x0_copy.jpg"
+    # Preserve the scanned size, timestamp and hash even when following the replacement.
+    stamp = keeper.stat().st_mtime_ns
+    os.utime(marked, ns=(stamp, stamp))
+    side = sidecar_path(marked)
+    side.parent.mkdir(exist_ok=True)
+    side.write_bytes(b"edits")
+    page, manager = scan_via_menu(qapp, make_window(lib), state)
+    link, target = (keeper, marked) if replace_keeper else (marked, keeper)
+    link.rename(tmp_path / "saved.jpg")
+    link.symlink_to(target.name)
+    page.move_button.click()
+    wait_until(qapp, lambda: not manager.moving)
+    assert fake_trash.moved == [lib / "f0/x1_copy.jpg"]
+    assert link.is_symlink() and link.is_file() and target.is_file()
+    assert side.read_bytes() == b"edits"
+
+
+def test_a_symlink_swapped_in_during_the_final_hash_cannot_be_a_keeper(
+        qapp, state, tmp_path, make_window, asked, fake_trash, monkeypatch):
+    lib = identical_folder(tmp_path, folders=1, per=1)
+    page, manager = scan_via_menu(qapp, make_window(lib), state)
+    keeper, marked = lib / "f0/x0.jpg", lib / "f0/x0_copy.jpg"
+    sha1 = dupmod.dup._sha1
+
+    def swap(path):
+        digest = sha1(path)
+        if path == keeper:
+            keeper.rename(tmp_path / "saved.jpg")
+            keeper.symlink_to(marked.name)
+        return digest
+
+    monkeypatch.setattr(dupmod.dup, "_sha1", swap)
+    page.move_button.click()
+    wait_until(qapp, lambda: not manager.moving)
+    assert keeper.is_symlink() and marked.is_file() and not fake_trash.moved
+
+
+@pytest.mark.parametrize("keep_copy", [False, True])
+@pytest.mark.parametrize("missing", [True, False])
+def test_an_edit_cannot_stand_in_for_an_identical_keeper(
+        qapp, state, tmp_path, make_window, asked, fake_trash, keep_copy, missing):
+    lib = tmp_path / "lib"
+    original = save(lib / "A.jpg", seed=1)
+    copy = lib / "B.jpg"
+    copy.write_bytes(original.read_bytes())
+    edit = save(lib / "A_edited.jpg", seed=2)
+    keeper, marked = (copy, original) if keep_copy else (original, copy)
+    side = sidecar_path(marked)
+    side.parent.mkdir(exist_ok=True)
+    side.write_bytes(b"edits")
+    page, manager = scan_via_menu(qapp, make_window(lib), state)
+    assert page.current_key == dm.KEY_IDENTICAL
+    if keep_copy:
+        page.seg.setCurrentIndex(1)
+    assert manager.marks.going == {marked}
+    assert manager.marks.rows(dm.KEY_EDITED)[0].original.path == original
+    if missing:
+        keeper.rename(tmp_path / "away.jpg")
+    else:
+        stamp = keeper.stat()
+        keeper.write_bytes(b"\0" * stamp.st_size)
+        os.utime(keeper, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    page.move_button.click()
+    wait_until(qapp, lambda: not manager.moving)
+    assert asked.questions and not fake_trash.moved
+    assert marked.is_file() and edit.is_file() and side.read_bytes() == b"edits"
+
+
+def test_a_copy_is_kept_when_its_original_was_deleted_after_the_scan(qapp, state, tmp_path, make_window, asked,
+                                                                      fake_trash):
+    lib = identical_folder(tmp_path, folders=1, per=2)
+    page, manager = scan_via_menu(qapp, make_window(lib), state)
+    (lib / "f0" / "x0.jpg").unlink()  # the keeper is gone: the copy is the last one
+    page.move_button.click()
+    wait_until(qapp, lambda: not manager.moving)
+    assert [p.name for p in fake_trash.moved] == ["x1_copy.jpg"]
+    assert (lib / "f0" / "x0_copy.jpg").exists()
+
+
+def test_a_copy_is_kept_when_its_original_was_replaced_by_other_bytes_of_the_same_length(
+        qapp, state, tmp_path, make_window, asked, fake_trash):
+    lib = identical_folder(tmp_path, folders=1, per=2)
+    page, manager = scan_via_menu(qapp, make_window(lib), state)
+    keeper = lib / "f0" / "x0.jpg"
+    stat = keeper.stat()
+    keeper.write_bytes(b"\0" * stat.st_size)
+    os.utime(keeper, ns=(stat.st_atime_ns, stat.st_mtime_ns))  # even with the date put back
+    page.move_button.click()
+    wait_until(qapp, lambda: not manager.moving)
+    assert [p.name for p in fake_trash.moved] == ["x1_copy.jpg"]
+    assert (lib / "f0" / "x0_copy.jpg").exists()
+
+
+def test_a_copy_is_kept_when_its_original_was_edited_since_the_scan(qapp, state, tmp_path, make_window, asked,
+                                                                    fake_trash):
+    lib = identical_folder(tmp_path, folders=1, per=2)
+    page, manager = scan_via_menu(qapp, make_window(lib), state)
+    stat = (lib / "f0" / "x0.jpg").stat()
+    os.utime(lib / "f0" / "x0.jpg", ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+    page.move_button.click()
+    wait_until(qapp, lambda: not manager.moving)
+    assert [p.name for p in fake_trash.moved] == ["x1_copy.jpg"]
+
+
+def test_an_edits_file_that_cannot_go_to_the_trash_is_told(qapp, state, tmp_path, make_window, asked, fake_trash):
+    from fotothiki.core.develop import EditSettings
+    from fotothiki.core.sidecar import save_edits
+
+    lib = identical_folder(tmp_path, folders=1, per=1)
+    save_edits(lib / "f0" / "x0_copy.jpg", EditSettings(exposure=0.5))
+    fake_trash.refuse = {"x0_copy.jpg.json"}
+    page, manager = scan_via_menu(qapp, make_window(lib), state)
+    page.move_button.click()
+    wait_until(qapp, lambda: not manager.moving)
+    assert [p.name for p in fake_trash.moved] == ["x0_copy.jpg"]
+    assert asked.told and asked.told[0][0] == "The edits of 1 photo could not be moved to the Trash."

@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox, QWidget
 from .. import APP_NAME
 from .. import trash as trashmod
 from ..catalog import PhotoCatalog
-from ..core import library
+from ..core import cloud, library
 from ..core.foldersizes import format_size
 from ..editing import EditSession
 from ..foldersizes import FolderSizes
@@ -102,7 +102,7 @@ class TrashActions(QObject):
 
     def delete_photos(self, paths: list[Path]) -> None:
         paths = [Path(p) for p in paths]
-        if not paths or self._busy:
+        if not paths or self._busy or self._refused(paths):
             return
         self._busy = True
         try:
@@ -123,20 +123,36 @@ class TrashActions(QObject):
         neighbour_of = self._neighbour_finder(paths)
         done: list[Path] = []
         failed: list[Path] = []
+        edits_left: list[Path] = []
         for path in paths:
             if trashmod.move_to_trash(path):
                 done.append(path)
-                self._trash_sidecar(path)
+                if not self._trash_sidecar(path):
+                    edits_left.append(path)
             else:
                 failed.append(path)
         if done:
             self._after_photos(done, neighbour_of(set(done)))
+        if edits_left:
+            shown = ", ".join(p.name for p in edits_left[:_NAMES_SHOWN])
+            if len(edits_left) > _NAMES_SHOWN:
+                shown += f" and {len(edits_left) - _NAMES_SHOWN} more"
+            self._tell(f"The edits of {_plural(len(edits_left), 'photo')} could not be moved to the Trash.",
+                       f"{shown}\n\nThe photos are in the Trash; their edits files are still in the folder.")
         if failed:
             shown = ", ".join(p.name for p in failed[:_NAMES_SHOWN])
             if len(failed) > _NAMES_SHOWN:
                 shown += f" and {len(failed) - _NAMES_SHOWN} more"
             self._tell(f"{_plural(len(failed), 'photo')} could not be moved to the Trash.",
                        f"{shown}\n\nThey are still where they were.")
+
+    def _refused(self, paths) -> bool:
+        """True (and says why) for photos or folders that are on the storage only: nothing of them is here to
+        move to the Trash, and moving their settings files would undo their edits on every device."""
+        text, more = cloud.refusal(paths, "moved to the Trash")
+        if text:
+            self._tell(text, more)
+        return bool(text)
 
     def _neighbour_finder(self, paths: list[Path]):
         """A function that, given the paths that did go, says which photo to show next: the first one after
@@ -159,8 +175,8 @@ class TrashActions(QObject):
         return find
 
     @staticmethod
-    def _trash_sidecar(photo: Path) -> None:
-        trashmod.trash_sidecar(photo)
+    def _trash_sidecar(photo: Path) -> bool:
+        return trashmod.trash_sidecar(photo)
 
     def _after_photos(self, done: list[Path], neighbour: Path | None) -> None:
         state = self._state
@@ -179,7 +195,7 @@ class TrashActions(QObject):
     # ---- folders --------------------------------------------------------------------------------
     def delete_folder(self, folder: Path) -> None:
         folder = Path(folder)
-        if self._busy or not folder.is_dir() or folder in self._state.roots:
+        if self._busy or folder in self._state.roots or self._refused([folder]) or not folder.is_dir():
             return
         self._busy = True
         try:

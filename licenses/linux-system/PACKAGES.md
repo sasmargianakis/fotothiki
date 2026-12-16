@@ -1,4 +1,4 @@
-# System libraries inside the Linux AppImage (Fotothiki 2.0.0, x86_64)
+# System libraries inside the Linux AppImage (Fotothiki 2.0.0 and 2.1.0, x86_64)
 
 The release AppImage is built in an Ubuntu 22.04 container (`packaging/linux/build_in_container.sh`). PyInstaller
 copies these libraries from that system into the bundle, unmodified. Each package's copyright file is next to
@@ -27,7 +27,7 @@ Python 3.13 comes from the deadsnakes archive (https://launchpad.net/~deadsnakes
 | libpcre2-8-0 | 10.39-3ubuntu0.2 | pcre2 | libpcre2-8.so.0 |
 | libpng16-16 | 1.6.37-3ubuntu0.7 | libpng1.6 | libpng16.so.16 |
 | libpython3.13 | 3.13.18-1+jammy1 | python3.13 | libpython3.13.so.1.0 |
-| libpython3.13-stdlib | 3.13.18-1+jammy1 | python3.13 | 25 standard-library extension modules |
+| libpython3.13-stdlib | 3.13.18-1+jammy1 | python3.13 | 26 standard-library extension modules (25 in 2.0.0) |
 | libsqlite3-0 | 3.37.2-2ubuntu0.10 | sqlite3 | libsqlite3.so.0 |
 | libssl3 | 3.0.2-0ubuntu1.30 | openssl | libcrypto.so.3, libssl.so.3 |
 | libstdc++6 | 12.3.0-1ubuntu1~22.04.3 | gcc-12 | libstdc++.so.6 |

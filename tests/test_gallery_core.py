@@ -463,11 +463,11 @@ def test_the_network_going_away_stops_the_run_and_try_again_resumes(server):
     original = client.put_photo
     count = {"n": 0}
 
-    def flaky(slug, name, kind, data, taken_at="", cancel=None):
+    def flaky(slug, name, kind, data, taken_at="", cancel=None, edition=""):
         count["n"] += 1
         if count["n"] > 6:
             server.fail_puts = 10_000
-        return original(slug, name, kind, data, taken_at, cancel)
+        return original(slug, name, kind, data, taken_at, cancel, edition)
 
     client.put_photo = flaky
     stopped = run.run()

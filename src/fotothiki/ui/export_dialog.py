@@ -40,6 +40,7 @@ from ..core.export import FIT_BORDER, FIT_CROP, ExportJob, ExportReport, default
 from ..core.presets import MAX_PX, MIN_PX, Preset, custom_width_preset, load_presets, original_preset, user_presets_path
 from ..core.sidecar import load_edits, load_tags
 from ..editing import EditSession
+from ..originals import Batch, Originals, left_out
 from ..state import AppState, ExportPrefs
 from .icons import icon
 from .widgets import SegmentedControl, transparent
@@ -327,6 +328,9 @@ class ExportDialog(QDialog):
         self._destination = default_destination(state.folder) if state.folder is not None else Path.home() / "export"
         self._loading = True
 
+        self.originals: Originals | None = None
+        self._batch: Batch | None = None
+        self._missing: dict[Path, str] = {}
         self._thread: threading.Thread | None = None
         self._cancel = threading.Event()
         self._running = False
@@ -818,15 +822,27 @@ class ExportDialog(QDialog):
 
         def work() -> None:
             try:
-                report = run_export(jobs, fmt, quality, fit,
+                available = [job for job in jobs if job.photo not in self._missing]
+                report = run_export(available, fmt, quality, fit,
                                     progress=lambda done, total, path: relay.progress.emit(done, total, path),
                                     cancel=cancel)
             except BaseException as exc:  # never leave the dialog waiting
                 report = ExportReport(failed=[(photos[0], str(exc) or type(exc).__name__)], cancelled=cancel.is_set())
+            report.failed.extend(self._missing.items())
             relay.finished.emit(report)
 
-        self._thread = threading.Thread(target=work, name="fotothiki-export", daemon=True)
-        self._thread.start()
+        def ready(missing: dict[Path, str]) -> None:
+            self._batch = None
+            self._missing = missing
+            self.file_label.setText("Starting…")
+            self._thread = threading.Thread(target=work, name="fotothiki-export", daemon=True)
+            self._thread.start()
+
+        if self.originals is None:
+            ready({})
+        else:
+            self._batch = Batch(photos, self.file_label.setText, ready)
+            self.originals.start(self._batch)
 
     def cancel_run(self) -> None:
         """Ask the batch to stop; the finished page appears once the worker has."""
@@ -836,6 +852,10 @@ class ExportDialog(QDialog):
         self.stop_button.setEnabled(False)
         self.stop_button.setText("Stopping…")
         self.running_title.setText("Stopping…")
+        if self._batch is not None:
+            self._batch.cancelled = True
+            self._batch = None
+            self._on_finished(ExportReport(cancelled=True))
 
     def _on_progress(self, done: int, total: int, path: Path) -> None:
         if not self._running:
@@ -876,7 +896,14 @@ class ExportDialog(QDialog):
         self.failures.setVisible(bool(failed))
         if failed:
             self.failed_title.setText(f"{plural(len(failed), 'photo')} could not be exported")
+            if self._missing:
+                line = QLabel(left_out(self._missing))
+                line.setTextFormat(Qt.TextFormat.PlainText)
+                line.setWordWrap(True)
+                self._failure_layout.addWidget(line)
             for photo, reason in failed:
+                if photo in self._missing:
+                    continue
                 if reason.startswith(("b'", 'b"')) and reason[-1] == reason[1]:  # rawpy reports bytes
                     reason = reason[2:-1]
                 line = QLabel(f"{photo.name} — {reason}")
@@ -910,6 +937,9 @@ class ExportDialog(QDialog):
 
     def shutdown(self) -> None:
         """Stop a running batch and wait for the worker (the application is quitting)."""
+        if self._batch is not None:
+            self._batch.cancelled = True
+            self._batch = None
         if self._thread is not None:
             self._cancel.set()
             self._thread.join()

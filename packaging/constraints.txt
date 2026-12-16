@@ -19,6 +19,15 @@ flatbuffers==25.12.19
 protobuf==7.36.2
 packaging==26.4
 
+# SFTP storage (storage sync); versions of the Python 3.13 environment it was tested in
+paramiko==5.1.0
+cryptography==51.0.1
+bcrypt==5.1.0
+PyNaCl==1.6.2
+invoke==3.0.3
+cffi==2.1.1
+pycparser==3.12
+
 # bundling
 pyinstaller==6.22.3
 pyinstaller-hooks-contrib==2026.10

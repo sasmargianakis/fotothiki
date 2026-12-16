@@ -9,3 +9,8 @@ dist/
 /scripts/out/
 .env
 /src/fotothiki/data/models/
+
+# Android test build (mobile/testbuild)
+/mobile/testbuild/android/.gradle/
+/mobile/testbuild/android/.kotlin/
+/mobile/testbuild/android/local.properties

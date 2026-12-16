@@ -34,23 +34,52 @@ def valid_name(name: str) -> bool:
     )
 
 
-def photo_path(photos_dir: Path, slug: str, kind: str, name: str) -> Path:
+_EDITION_RE = re.compile(r"[0-9a-f]{16,32}")
+_FILE_RE = re.compile(r"(.+\.jpg)(?:\.g([0-9a-f]{16,32}))?")
+
+
+def valid_edition(edition: str) -> bool:
+    return _EDITION_RE.fullmatch(edition) is not None
+
+
+def photo_path(photos_dir: Path, slug: str, kind: str, name: str, edition: str | None = None) -> Path:
+    """Where a photo's file is. A photo shared by a client that sends an edition keeps each edition's files
+    under their own names (``<name>.g<edition>``: it never ends in ``.jpg``, so no photo name can clash);
+    which edition is shown is decided by the database, in one step for all three kinds."""
     assert kind in KINDS and valid_slug(slug) and valid_name(name)
-    return photos_dir / slug / kind / name
+    assert edition is None or valid_edition(edition)
+    return photos_dir / slug / kind / (name if edition is None else f"{name}.g{edition}")
+
+
+def split_file_name(file_name: str) -> tuple[str, str | None] | None:
+    """(photo name, edition or None) for a file in a kind folder; None for anything else."""
+    found = _FILE_RE.fullmatch(file_name)
+    if found is None or not valid_name(found.group(1)):
+        return None
+    return found.group(1), found.group(2)
 
 
 def remove_photo_files(photos_dir: Path, slug: str, name: str) -> bool:
     """Delete a photo's files. True when none is left; failures are logged."""
     ok = True
     for kind in KINDS:
-        path = photo_path(photos_dir, slug, kind, name)
+        folder = photos_dir / slug / kind
         try:
-            path.unlink()
+            files = [f for f in folder.iterdir() if (split_file_name(f.name) or ("",))[0] == name]
         except FileNotFoundError:
-            pass
+            continue
         except OSError as e:
             ok = False
-            log.warning("could not remove %s/%s/%s: %s", slug, kind, name, e)
+            log.warning("could not list %s/%s: %s", slug, kind, e)
+            continue
+        for path in files:  # the live file, an earlier edition's and one only staged
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                ok = False
+                log.warning("could not remove %s/%s/%s: %s", slug, kind, path.name, e)
     return ok
 
 

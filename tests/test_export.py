@@ -158,7 +158,8 @@ def test_export_writes_jpeg_and_webp(tmp_path):
                 sizes[t.preset.id] = im.size
                 assert im.mode == "RGB"
                 assert im.info.get("icc_profile")
-                assert not im.getexif()
+                assert set(im.getexif()) <= {0x0131}  # nothing of the camera's; only the app's own mark (review #7)
+                assert str(im.getexif().get(0x0131, "")).startswith("Fotothiki export ")
         assert sizes["instagram-portrait"] == (1080, 1350)
         assert sizes["facebook-feed"] == (400, 300)
         assert sizes["custom-200w"] == (200, 150)
@@ -294,3 +295,59 @@ def test_export_applies_the_lens_correction(tmp_path):
     assert np.abs(np.asarray(fixed).astype(int) - np.asarray(plain).astype(int)).mean() > 5
     same = ex.render_photo(src, EditSettings(lens=LensSettings(on=False, amount=40)))
     assert np.array_equal(np.asarray(same), np.asarray(plain))
+
+
+# ---- review #7: a library photo at the target name is never replaced -------------------------------------------
+def test_export_never_replaces_a_library_photo_at_the_target_name(tmp_path):
+    src = _make_jpg(tmp_path / "x.jpg")
+    other = _make_jpg(tmp_path / "lib" / "original" / "x.jpg", color=(200, 10, 10))  # an unrelated photo
+    before = other.read_bytes()
+    t = plan_outputs([src], [original_preset()], tmp_path / "lib", "jpeg")
+    assert t[0].path == other
+    seen = []
+    export_photo(src, EditSettings(), t, "jpeg", 90, FIT_CROP, on_written=seen.append)
+    assert other.read_bytes() == before
+    assert seen == [tmp_path / "lib" / "original" / "x-2.jpg"] and seen[0].exists()
+
+
+def test_re_exporting_the_same_photo_replaces_its_own_earlier_export(tmp_path):
+    src = _make_jpg(tmp_path / "x.jpg")
+    t = plan_outputs([src], [original_preset()], tmp_path / "out", "jpeg")
+    export_photo(src, EditSettings(), t, "jpeg", 90, FIT_CROP)
+    first = t[0].path.read_bytes()
+    seen = []
+    export_photo(src, EditSettings(exposure=1.0), t, "jpeg", 90, FIT_CROP, on_written=seen.append)
+    assert seen == [t[0].path] and t[0].path.read_bytes() != first
+    assert sorted(p.name for p in t[0].path.parent.iterdir()) == ["x.jpg"]  # no x-2, no leftovers
+
+
+def test_another_photos_export_is_not_replaced(tmp_path):
+    a = _make_jpg(tmp_path / "a" / "x.jpg")
+    b = _make_jpg(tmp_path / "b" / "x.jpg", color=(1, 2, 3))
+    dest = tmp_path / "out"
+    export_photo(a, EditSettings(), plan_outputs([a], [original_preset()], dest, "jpeg"), "jpeg", 90, FIT_CROP)
+    kept = (dest / "original" / "x.jpg").read_bytes()
+    export_photo(b, EditSettings(), plan_outputs([b], [original_preset()], dest, "jpeg"), "jpeg", 90, FIT_CROP)
+    assert (dest / "original" / "x.jpg").read_bytes() == kept
+    assert (dest / "original" / "x-2.jpg").exists()
+
+
+def test_a_file_that_appears_while_exporting_is_not_replaced(tmp_path, monkeypatch):
+    import fotothiki.core.export as ex
+
+    src = _make_jpg(tmp_path / "x.jpg")
+    t = plan_outputs([src], [original_preset()], tmp_path / "out", "jpeg")
+    real = ex.publish_new
+
+    state = []
+
+    def late(tmp, final):
+        if not state:
+            state.append(1)
+            final.write_bytes(b"theirs")  # created after the name was checked
+        return real(tmp, final)
+
+    monkeypatch.setattr(ex, "publish_new", late)
+    seen = []
+    export_photo(src, EditSettings(), t, "jpeg", 90, FIT_CROP, on_written=seen.append)
+    assert t[0].path.read_bytes() == b"theirs" and seen and seen[0].name == "x-2.jpg"

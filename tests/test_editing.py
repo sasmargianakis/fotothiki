@@ -362,3 +362,46 @@ def test_session_works_on_the_corrected_source(qapp, tmp_path):
     s.set_lens(LensSettings(on=True, amount=50))
     assert s.corrected_source() is not fixed
     assert s.auto_straighten() is not None  # measures the corrected picture without trouble
+
+
+def test_an_edit_that_arrives_while_the_photo_is_open_is_kept(qapp, tmp_path):
+    """A sync installs another device's crop while the photo is open: the open editor takes it, and a later change
+    here is saved on top of it, not over it (#25)."""
+    a, _, _ = photos(tmp_path)
+    sidecar.save_edits(a, EditSettings(exposure=0.3))
+    s = EditSession()
+    s.set_photo(a)
+    seen = []
+    s.settingsChanged.connect(seen.append)
+    crop = CropSettings(turns=1)
+    sidecar.save_edits(a, EditSettings(exposure=0.3, crop=crop))  # what the sync brought
+    s.reload()  # the window says the files changed
+    assert s.settings == EditSettings(exposure=0.3, crop=crop) and seen[-1] == s.settings
+    s.update(shadows=20)
+    s.flush()
+    assert sidecar.load_edits(a) == EditSettings(exposure=0.3, shadows=20, crop=crop)
+
+
+def test_unsaved_changes_are_combined_with_an_edit_that_arrived(qapp, tmp_path):
+    """The change here is not saved yet when the incoming one lands, and nobody said so: the save keeps both;
+    a setting changed on both sides keeps this computer's value."""
+    a, _, _ = photos(tmp_path)
+    sidecar.save_edits(a, EditSettings(exposure=0.3, contrast=10))
+    s = EditSession()
+    s.set_photo(a)
+    s.update(exposure=1.0)
+    crop = CropSettings(turns=2)
+    sidecar.save_edits(a, EditSettings(exposure=-1.0, contrast=10, crop=crop))
+    s.flush()
+    assert sidecar.load_edits(a) == EditSettings(exposure=1.0, contrast=10, crop=crop)
+    assert s.settings == sidecar.load_edits(a)
+
+
+def test_a_settings_file_that_cannot_be_read_is_not_merged_from(qapp, tmp_path):
+    a, _, _ = photos(tmp_path)
+    sidecar.save_edits(a, EditSettings(exposure=0.3))
+    s = EditSession()
+    s.set_photo(a)
+    sidecar.sidecar_path(a).write_text("{ damaged", encoding="utf-8")
+    s.reload()
+    assert s.settings == EditSettings(exposure=0.3)  # nothing taken from it

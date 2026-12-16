@@ -10,7 +10,8 @@ as well.
 
 ## The Sync page
 
-Press **Sync** on the left rail (the two arrows). The page lists the places (this computer, the other
+Press **Sync** on the left rail (the two arrows) and choose **Computers and drive** for Sync between
+computers or **Storage** for [Storage sync](storage-sync.md). The page lists the places (this computer, the other
 computer, the drive), whether each is connected and what each holds for 30 days, and a **Sync now** button
 for each pair.
 

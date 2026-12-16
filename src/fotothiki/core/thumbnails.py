@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
 
+from . import cloud
 from . import crop as cropmod
 from . import effects, lens
 from . import retouch
@@ -85,7 +86,7 @@ def _render_raw(path: Path, px: int = THUMB_PX) -> Image.Image:
                 return _fit(image, px)
     # No usable embedded preview, or one cut to another shape (Lightroom's panoramas carry a preview
     # of their own crop): develop the photo as the view and the edited thumbnails do.
-    return _render_edited(path, EditSettings())
+    return render_edited(path, EditSettings())
 
 
 def _same_shape(size: tuple[int, int], raw_shape: float) -> bool:
@@ -97,17 +98,18 @@ def _same_shape(size: tuple[int, int], raw_shape: float) -> bool:
 _TRANSPOSE = {3: Image.Transpose.ROTATE_180, 6: Image.Transpose.ROTATE_270, 8: Image.Transpose.ROTATE_90}
 
 
-def _render_edited(path: Path, settings: EditSettings) -> Image.Image:
+def render_edited(path: Path, settings: EditSettings, source=None, px: int = THUMB_PX) -> Image.Image:
     """Develop the photo (half-size for RAW) through the edit engine, with its spots removed, and
-    cut it to its crop."""
-    source = load_source(path, half_size=True)
+    cut it to its crop. ``source``: the photo already read (a preview), else it is read from ``path``."""
+    if source is None:
+        source = load_source(path, half_size=True)
     if settings.lens.active():
         source = lens.correct_source(source, settings.lens, lens.focal35_of(path))
     linear = retouch.apply(source.linear, settings.spots)
     h, w = linear.shape[:2]
     # scaled so that the *cropped* picture comes out at thumbnail size
     kept = cropmod.output_size(cropmod.constrain(settings.crop, (w, h)), (w, h))
-    scale = min(1.0, THUMB_PX / max(kept))
+    scale = min(1.0, px / max(kept))
     view = resample(linear, (max(1, round(w * scale)), max(1, round(h * scale)))) if scale < 1 else linear
     local = None
     if settings.shadows or settings.highlights:
@@ -117,15 +119,53 @@ def _render_edited(path: Path, settings: EditSettings) -> Image.Image:
         full = source.full_size  # the effects are sized on the full-resolution cropped picture
         picture = cropmod.output_size(cropmod.constrain(settings.crop, full), full)
         rgb = effects.apply(rgb, settings, effects.Frame(picture))
-    return _fit(Image.fromarray(np.ascontiguousarray(rgb)))
+    return _fit(Image.fromarray(np.ascontiguousarray(rgb)), px)
+
+
+STORAGE_THUMB_PX = 500  # the thumbnails with edits on the storage (storage-sync.md, "Previews and thumbnails")
+
+
+def _settings_from(data: bytes | None) -> EditSettings:
+    """The edits in a settings file's bytes; the defaults for none or an unusable file."""
+    import json
+
+    try:
+        edits = json.loads(data.decode("utf-8")).get("edits") if data else None
+        return EditSettings.from_dict(edits) if isinstance(edits, dict) and edits else EditSettings()
+    except Exception:
+        return EditSettings()
+
+
+def edits_code(data: bytes | None) -> str:
+    """The short code of the edits in a settings file's bytes, the one the storage's thumbnail is named by;
+    "" without edits. The same as this computer's own thumbnails use (``settings_token``)."""
+    return settings_token(_settings_from(data))
+
+
+def storage_thumb(path: Path, settings: bytes | None, *, is_preview: bool = False) -> bytes:
+    """The storage's thumbnail of a photo as it looks with the edits in ``settings`` (a settings file's bytes),
+    at most ``STORAGE_THUMB_PX``: a JPEG, from the original at ``path``, or from its preview when
+    ``is_preview``. Raises for a photo that cannot be read."""
+    from . import preview
+
+    source = preview.read(path) if is_preview else load_source(path, half_size=True)
+    image = render_edited(path, _settings_from(settings), source=source, px=STORAGE_THUMB_PX)
+    out = io.BytesIO()
+    image.save(out, "JPEG", quality=JPEG_QUALITY)
+    return out.getvalue()
 
 
 def render_thumbnail(photo_path: Path, settings: EditSettings | None = None) -> Image.Image:
     """RGB image, at most THUMB_PX on the long edge, upright. Non-default ``settings`` are applied."""
     path = Path(photo_path)
     try:
+        elsewhere = cloud.source_of(path)
+        if elsewhere is not None and elsewhere[0] == "preview":  # the edit engine reads the preview
+            return render_edited(path, settings if settings is not None else EditSettings())
         if settings is not None and not settings.is_default():
-            return _render_edited(path, settings)
+            return render_edited(path, settings)
+        if elsewhere is not None:
+            path = elsewhere[1]  # the original brought from the storage
         return _render_raw(path) if is_raw(path) else _render_raster(path)
     except ThumbnailError:
         raise

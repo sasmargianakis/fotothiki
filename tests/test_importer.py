@@ -326,6 +326,43 @@ def test_two_card_folders_with_the_same_file_name_do_not_overwrite_each_other(tm
     assert len({p.target for p in plan.files}) == 3
 
 
+@pytest.mark.parametrize("existing", [False, True])
+def test_raw_takes_the_jpeg_from_its_own_card_folder(tmp_path, existing):
+    base = tmp_path / "Photos"
+    t = datetime(2026, 12, 3, 9)
+    other = cf(tmp_path, "X.JPG", t, 10, "100MSDCF")
+    raw = cf(tmp_path, "X.ARW", t, 50, "101MSDCF")
+    jpeg = cf(tmp_path, "X.JPG", t, 11, "101MSDCF")
+    folder = importer.day_folder(base, t.date())
+    if existing:
+        folder.mkdir(parents=True)
+        (folder / "X.JPG").write_bytes(b"already here")
+    plan = importer.plan_import([other, jpeg, raw], base)
+    stem = "X-2" if existing else "X"
+    assert {p.source.path: p.target for p in plan.files} == {
+        raw.path: folder / f"{stem}.ARW",
+        jpeg.path: folder / f"{stem}.JPG",
+        other.path: folder / ("X-3.JPG" if existing else "X-2.JPG"),
+    }
+
+
+@pytest.mark.parametrize("already_there", [False, True])
+def test_unrelated_raw_and_jpeg_cannot_share_a_destination_stem(tmp_path, already_there):
+    base = tmp_path / "Photos"
+    t = datetime(2026, 12, 3, 9)
+    jpeg = cf(tmp_path, "X.JPG", t, 10, "100MSDCF")
+    raw = cf(tmp_path, "X.ARW", t, 50, "101MSDCF")
+    folder = importer.day_folder(base, t.date())
+    if already_there:
+        folder.mkdir(parents=True)
+        (folder / "X.JPG").write_bytes(jpeg.path.read_bytes())
+    plan = importer.plan_import([jpeg, raw], base)
+    assert plan.skipped == int(already_there)
+    report = importer.run_import(plan, None)
+    assert not report.failed
+    assert {p.stem for p in folder.iterdir()} == {"X", "X-2"}
+
+
 def test_plan_changes_nothing_on_disk(tmp_path):
     base = tmp_path / "Photos"
     importer.plan_import([cf(tmp_path, "A.JPG", datetime(2026, 12, 3, 9))], base)
@@ -466,7 +503,42 @@ def test_a_file_that_appears_at_the_target_while_copying_is_not_overwritten(tmp_
     assert first.target.read_bytes() == b"someone else's file"
 
 
-def test_a_failed_replace_leaves_no_reservation_or_temp_file(tmp_path, monkeypatch):
+@pytest.mark.parametrize("link", ["symlink", "hardlink"])
+def test_import_leaves_an_original_linked_at_the_old_temp_name_untouched(tmp_path, link):
+    src = tmp_path / "a.jpg"
+    src.write_bytes(b"card")
+    target = tmp_path / "out" / src.name
+    target.parent.mkdir()
+    original = target.parent / "other.jpg"
+    original.write_bytes(b"original")
+    old_temp = target.with_name("." + target.name + importer.PART_SUFFIX)
+    if link == "symlink":
+        old_temp.symlink_to(original)
+    else:
+        old_temp.hardlink_to(original)
+
+    assert importer._copy_one(src, target, threading.Event(), lambda n: None)
+    assert original.read_bytes() == b"original"
+    assert old_temp.samefile(original)
+    assert not target.is_symlink() and target.read_bytes() == src.read_bytes()
+
+
+def test_concurrent_imports_never_share_a_temporary_file(tmp_path):
+    first, second = tmp_path / "first.jpg", tmp_path / "second.jpg"
+    first.write_bytes(b"first")
+    second.write_bytes(b"second")
+    target = tmp_path / "out.jpg"
+
+    def finish_second(n):
+        assert importer._copy_one(second, target, threading.Event(), lambda n: None)
+
+    with pytest.raises(FileExistsError):
+        importer._copy_one(first, target, threading.Event(), finish_second)
+    assert target.read_bytes() == b"second"
+    assert not list(tmp_path.glob("*" + importer.PART_SUFFIX))
+
+
+def test_a_failed_publish_leaves_no_reservation_or_temp_file(tmp_path, monkeypatch):
     src = tmp_path / "a.jpg"
     src.write_bytes(b"data")
     target = tmp_path / "out" / "a.jpg"
@@ -475,10 +547,39 @@ def test_a_failed_replace_leaves_no_reservation_or_temp_file(tmp_path, monkeypat
     def boom(*_a):
         raise OSError("disk gone")
 
-    monkeypatch.setattr(importer.os, "replace", boom)
+    monkeypatch.setattr(importer, "publish_new", boom)
     with pytest.raises(OSError):
         importer._copy_one(src, target, threading.Event(), lambda n: None)
     assert list(target.parent.iterdir()) == []
+
+
+def test_while_a_file_is_copied_nothing_is_visible_that_a_sync_would_carry(tmp_path):
+    """Review #35: no empty file under the final name, and the unfinished one has a name no sync carries, so a
+    program killed at this point leaves nothing the storage sync or Unison would pick up."""
+    from fotothiki.core import neversync
+
+    src = tmp_path / "a.jpg"
+    src.write_bytes(b"x" * (5 * 1024 * 1024))
+    target = tmp_path / "out" / "a.jpg"
+    target.parent.mkdir()
+    seen = []
+
+    def watch(n):
+        seen.append(sorted(p.name for p in target.parent.iterdir()))
+
+    importer._copy_one(src, target, threading.Event(), watch)
+    assert len(seen) >= 2
+    for names in seen:
+        assert "a.jpg" not in names  # the final name is not there until the copy is whole
+        carried = [n for n in names if not neversync.is_never_synced(n, storage=True) and not neversync.is_never_synced(n)]
+        assert carried == []
+    assert [p.name for p in target.parent.iterdir()] == ["a.jpg"] and target.read_bytes() == src.read_bytes()
+
+
+def test_an_earlier_versions_leftover_is_not_synced_either():
+    from fotothiki.core import neversync
+
+    assert neversync.is_never_synced(".a.jpg.lrimport-part") and neversync.is_never_synced(".a.jpg.lrimport-part", storage=True)
 
 
 # ---- eject ----------------------------------------------------------------------------------

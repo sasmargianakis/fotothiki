@@ -146,6 +146,29 @@ class Marks:
                     out.append(photo)
         return out
 
+    def keepers(self, photos: Iterable[PhotoInfo]) -> dict[Path, tuple[list[PhotoInfo], bool]]:
+        """For each marked photo, return its unmarked group members and whether a keeper must match its bytes.
+        Either side of an identical-files row needs a match, even if the group also contains edits.
+        Read before the Trash starts, so a photo can be checked against what it was compared with."""
+        wanted = {p.path for p in photos}
+        groups = {row.group for path in wanted for row in self._by_photo.get(path, ())}
+        stay: dict[int, dict[Path, PhotoInfo]] = {g: {} for g in groups}
+        for key in KEYS:
+            for row in self._rows[key]:
+                if row.group not in stay:
+                    continue
+                for photo in (row.original, row.copy.photo):
+                    if photo.path not in self.going:
+                        stay[row.group][photo.path] = photo
+        out: dict[Path, tuple[list[PhotoInfo], bool]] = {}
+        for path in wanted:
+            rows = self._by_photo.get(path, ())
+            keep: dict[Path, PhotoInfo] = {}
+            for row in rows:
+                keep.update(stay[row.group])
+            out[path] = (list(keep.values()), any(row.key == KEY_IDENTICAL for row in rows))
+        return out
+
     def choice(self, key: str) -> str | None:
         """What the bar above the list shows: the last choice made for ``key`` while every row still agrees
         with it, else the first one every row agrees with, else nothing (the rows were changed by hand)."""

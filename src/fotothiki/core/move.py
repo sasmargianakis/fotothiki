@@ -18,25 +18,35 @@ still counts in ``moved``, so Undo brings the photo back to its edits. A photo w
 
 Nothing is ever overwritten. When a name is taken in the target folder the whole group gets ``-2`` (``-3``,
 …) after its base name, so ``X.jpg`` and ``X_edited.jpg`` become ``X-2.jpg`` and ``X-2_edited.jpg`` and stay
-partners. Within one drive a file is renamed; to another drive it is copied to a temporary name in the
-target folder, checked by size, renamed into place, and only then removed from where it was. A file that
-fails stays where it was.
+partners. Within one drive a file is given its new name without ever replacing a file that appeared there in
+the meantime (``publish_new``); to another drive it is copied to a temporary name in the target folder, checked
+by size, checked that the source did not change meanwhile, put into place the same way, and only then removed
+from where it was. A file that fails stays where it was. A name is also taken when only its edits file is
+already there (a leftover of an earlier Trash): the photo would inherit settings that are not its own.
 """
 
 from __future__ import annotations
 
 import errno
+import hashlib
 import os
 import shutil
-from dataclasses import dataclass, field
+import stat
+import tempfile
+from dataclasses import dataclass, field, replace
+from itertools import groupby
 from pathlib import Path
 from typing import Callable
 
+from . import noreplace
 from .library import is_image
-from .sidecar import sidecar_path
+from .sidecar import SIDECAR_DIR, sidecar_path
 
 EDITED_SUFFIX = "_edited"
 PART_SUFFIX = ".fotothiki-part"  # a file being copied to another drive, until it is complete
+
+
+_Edits = tuple[int, int, bytes]  # device, inode and content of a detached sidecar
 
 
 @dataclass(frozen=True)
@@ -45,6 +55,8 @@ class Step:
 
     source: Path
     target: Path
+    adopt: _Edits | None = field(default=None, compare=False)  # Undo may reunite only these edits
+    left_edits: _Edits | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -63,6 +75,7 @@ class MoveResult:
     failed: list[tuple[Path, str]] = field(default_factory=list)  # (source, why); still at the source
     detached: list[Detached] = field(default_factory=list)  # moved, but without their edits
     cancelled: bool = False
+    retry: list[Path] = field(default_factory=list)  # partners left behind if rollback itself failed
 
     @property
     def renamed(self) -> int:
@@ -109,6 +122,11 @@ def plan_move(photos: list[Path], folder: Path) -> list[Step]:
         taken = {entry.name.lower() for entry in os.scandir(folder)}
     except OSError:
         taken = set()
+    try:  # an edits file with no photo (left by a Trash that could not take it) takes its photo name too
+        taken |= {entry.name[: -len(".json")].lower() for entry in os.scandir(folder / SIDECAR_DIR)
+                  if entry.name.endswith(".json")}
+    except OSError:
+        pass
     seen: set[Path] = set()
     steps: list[Step] = []
     for photo in photos:
@@ -131,29 +149,90 @@ def plan_move(photos: list[Path], folder: Path) -> list[Step]:
     return steps
 
 
+_COMPARE_MAX = 1 << 20  # a file up to this size is compared byte for byte after a copy (edits files are far smaller)
+
+
+def publish_new(tmp: Path, final: Path) -> None:
+    """Give the finished file ``tmp`` the name ``final``, never replacing what is there: FileExistsError when
+    the name is taken, whatever its spelling (a name a case-insensitive or normalising drive counts as the same
+    is taken too). ``tmp`` is gone afterwards. The work is ``noreplace.move_new`` (a rename the system itself
+    refuses over an existing name, else a hard link and an unlink, and only on a drive with neither a last look
+    and a rename). EXDEV (another drive) and other errors are raised as they are."""
+    if not noreplace.move_new(tmp, final):
+        raise FileExistsError(errno.EEXIST, "a file with that name is already there", str(final))
+
+
+def _snapshot(path: Path) -> tuple[int, int, int]:
+    st = os.stat(path)
+    return st.st_size, st.st_mtime_ns, st.st_ino
+
+
+def _same_bytes(a: Path, b: Path) -> bool:
+    with open(a, "rb") as fa, open(b, "rb") as fb:
+        while True:
+            x, y = fa.read(1 << 16), fb.read(1 << 16)
+            if x != y:
+                return False
+            if not x:
+                return True
+
+
+def _check_source(source: Path, before: tuple[int, int, int], copy: Path) -> None:
+    """The copy is only good while ``source`` is still the file that was copied: same size, date and file,
+    and for a small file the same bytes (a saved sidecar of the same length is a different file). Raises
+    OSError(EBUSY) otherwise, so the source (the newer one) is kept."""
+    try:
+        now = _snapshot(source)
+        if now != before or (now[0] <= _COMPARE_MAX and not _same_bytes(source, copy)):
+            raise OSError(errno.EBUSY, "it changed while it was being copied", str(source))
+    except FileNotFoundError:
+        raise OSError(errno.EBUSY, "it went away while it was being copied", str(source)) from None
+
+
 def _move_file(source: Path, target: Path) -> None:
     """Move one file without ever overwriting: rename on the same drive, else copy, check, then remove."""
-    if target.exists():
+    if os.path.lexists(target):
         raise FileExistsError(errno.EEXIST, "a file with that name is already there", str(target))
     try:
-        os.rename(source, target)
+        publish_new(source, target)
         return
     except OSError as exc:
         if exc.errno != errno.EXDEV:
             raise
-    part = target.with_name(target.name + PART_SUFFIX)
+    before = _snapshot(source)
+    # Never open a pre-existing part file for writing: it may be a link to another original.
+    fout = tempfile.NamedTemporaryFile(mode="wb", dir=target.parent, prefix=".", suffix=PART_SUFFIX, delete=False)
+    part = Path(fout.name)
+    owned = None
+    published = False
     try:
-        shutil.copy2(source, part)
-        if part.stat().st_size != source.stat().st_size:
+        with fout:
+            owned = os.fstat(fout.fileno())
+            with source.open("rb") as fin:
+                shutil.copyfileobj(fin, fout)
+        current = part.lstat()
+        if not os.path.samestat(owned, current):
+            raise OSError(errno.EBUSY, "the temporary file was replaced", str(part))
+        if current.st_size != before[0]:
             raise OSError(errno.EIO, "the copy is not complete", str(part))
-        if target.exists():
-            raise FileExistsError(errno.EEXIST, "a file with that name is already there", str(target))
-        os.rename(part, target)
-    except BaseException:
+        shutil.copystat(source, part)
+        _check_source(source, before, part)
+        if not os.path.samestat(owned, part.lstat()):
+            raise OSError(errno.EBUSY, "the temporary file was replaced", str(part))
+        publish_new(part, target)
+        published = True
         try:
-            part.unlink()
+            _check_source(source, before, target)  # the editor's save may land between the check and now
         except OSError:
-            pass
+            os.unlink(target)  # our own copy, of a file that is still here and newer
+            raise
+    except BaseException:
+        if not published:
+            try:
+                if owned is not None and os.path.samestat(owned, part.lstat()):
+                    part.unlink()
+            except OSError:
+                pass
         raise
     os.unlink(source)
 
@@ -185,39 +264,145 @@ def _why(exc: OSError) -> str:
     return exc.strerror or str(exc)
 
 
+def _edits_id(path: Path, expected: os.stat_result | None = None) -> _Edits | None:
+    """Only a readable regular file can be recognised again when undoing a detached move."""
+    def unchanged(a, b):
+        return (os.path.samestat(a, b) and a.st_size == b.st_size and a.st_mtime_ns == b.st_mtime_ns
+                and a.st_ctime_ns == b.st_ctime_ns)
+
+    try:
+        before = path.lstat()
+        if expected is not None and not unchanged(before, expected):
+            return None
+        if stat.S_ISREG(before.st_mode):
+            with path.open("rb") as stream:
+                if not os.path.samestat(before, os.fstat(stream.fileno())):
+                    return None
+                digest = hashlib.file_digest(stream, "sha256").digest()
+            if unchanged(before, path.lstat()):
+                return before.st_dev, before.st_ino, digest
+    except OSError:
+        pass
+    return None
+
+
+def _check_edits(step: Step) -> None:
+    target = sidecar_path(step.target)
+    if step.adopt is not None:
+        if _edits_id(target) != step.adopt:
+            raise OSError(errno.EBUSY, "the edits left behind have changed", str(target))
+    elif os.path.lexists(target):
+        raise FileExistsError(errno.EEXIST, "edits with that name are already in the folder", str(target))
+
+
+def _move_one(step: Step, *, take_edits: bool = True) -> Detached | None:
+    """Move a photo with its edits. Raise if it stayed at source, report a failed rollback separately."""
+    _check_edits(step)
+    old = sidecar_path(step.source)
+    try:
+        before = old.lstat()
+    except FileNotFoundError:
+        before = None
+    _move_file(step.source, step.target)
+    try:
+        _check_edits(step)  # another editor may have saved during a long copy
+        if take_edits:
+            _move_sidecar(step.source, step.target)
+    except OSError as exc:
+        try:
+            _move_file(step.target, step.source)
+        except OSError:
+            identity = _edits_id(old, before) if before is not None else None
+            return Detached(replace(step, left_edits=identity), old, _why(exc))
+        raise OSError(exc.errno, f"its edits could not be moved: {_why(exc)}") from exc
+    return None
+
+
+def _group_key(step: Step) -> tuple[Path, str, Path, str]:
+    # Both plan_move and undo_steps keep partners consecutive. Separate folders can share a base name.
+    return step.source.parent, base_name(step.source), step.target.parent, base_name(step.target)
+
+
+_Stamp = tuple[int, int, int, int]
+_Placed = tuple[_Stamp, _Stamp | None]
+
+
+def _placed_files(photo: Path) -> _Placed | None:
+    """Remember the files we placed, so rollback won't move a replacement."""
+    def stamp(path: Path) -> _Stamp:
+        st = path.lstat()
+        return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns
+
+    try:
+        image = stamp(photo)
+        try:
+            edits = stamp(sidecar_path(photo))
+        except FileNotFoundError:
+            edits = None
+        return image, edits
+    except OSError:
+        return None
+
+
+def _rollback_group(done: list[tuple[Step, _Placed | None, bool]], result: MoveResult) -> None:
+    """Reverse only completed partners. Never overwrite a new file or take edits adopted during Undo."""
+    for step, placed, adopted in reversed(done):
+        if placed is None or _placed_files(step.target) != placed:
+            result.moved.append(step)
+            continue
+        try:
+            detached = _move_one(Step(step.target, step.source), take_edits=not adopted and placed[1] is not None)
+        except OSError:
+            result.moved.append(step)  # still at the destination, so keep it in the report and Undo
+        else:
+            if detached:
+                result.detached.append(detached)
+
+
 def run(steps: list[Step], cancelled: Callable[[], bool] | None = None,
         progress: Callable[[int, int], None] | None = None) -> MoveResult:
-    """Carry out ``steps`` in order. ``cancelled`` is asked before each file; ``progress(done, total)`` is
-    called after each."""
+    """Move partners as a unit. Stop between files, rolling back just the unfinished group."""
     result = MoveResult()
     total = len(steps)
-    for i, step in enumerate(steps):
-        if cancelled is not None and cancelled():
-            result.cancelled = True
-            break
-        try:
-            _move_file(step.source, step.target)
-        except OSError as exc:
-            result.failed.append((step.source, _why(exc)))
-        else:
+    processed = 0
+    for _, partners_iter in groupby(steps, _group_key):
+        group = list(partners_iter)
+        done = []
+        before = len(result.moved)
+        for step in group:
+            if cancelled is not None and cancelled():
+                result.cancelled = True
+                break
+            adopted = step.adopt is not None
             try:
-                _move_sidecar(step.source, step.target)
+                detached = _move_one(step)
             except OSError as exc:
-                why = _why(exc)
-                try:
-                    _move_file(step.target, step.source)  # put the photo back with its edits
-                except OSError:
-                    result.moved.append(step)
-                    result.detached.append(Detached(step, sidecar_path(step.source), why))
-                else:
-                    result.failed.append((step.source, f"its edits could not be moved: {why}"))
-            else:
-                result.moved.append(step)
+                result.failed.append((step.source, _why(exc)))
+                break
+            if detached:
+                result.detached.append(detached)
+                result.moved.append(detached.step)
+                break
+            done.append((step, _placed_files(step.target) if len(group) > 1 else None, adopted))
+            processed += 1
+            if progress is not None:
+                progress(processed, total)
+        else:
+            result.moved.extend(group)
+            continue
+
+        _rollback_group(done, result)
+        if len(group) > 1 and len(result.moved) > before:
+            stranded = set(result.moved[before:])
+            result.retry.extend(s.source for s in group if s not in stranded)
+        if result.cancelled:
+            break
+        processed += len(group) - len(done)
         if progress is not None:
-            progress(i + 1, total)
+            progress(processed, total)
     return result
 
 
 def undo_steps(moved: list[Step]) -> list[Step]:
     """The steps that put ``moved`` back where it came from."""
-    return [Step(s.target, s.source) for s in reversed(moved)]
+    return [Step(s.target, s.source, adopt=s.left_edits) for s in reversed(moved)]

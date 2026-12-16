@@ -4,10 +4,16 @@ One photo is decoded and rendered once at full resolution and cut to its crop (`
 flip, straighten, crop rectangle); every requested size is then made from that 8-bit sRGB picture, so a
 size with a fixed shape takes its centred region of the *cropped* picture: nothing more is lost when the
 crop already has that shape. Originals are never written: any target that would replace a source photo is refused.
+
+A target name that is already taken is replaced only when the file there is this same photo's earlier export (each
+export file carries a small mark in its EXIF "Software" field: "Fotothiki export" and a short code of the source's
+path). Anything else, such as a library photo that happens to sit at ``export/original/x.jpg``, is left alone and
+the new file takes the next free name (``x-2.jpg``). A file made by another photo's export is not replaced either.
 """
 
 from __future__ import annotations
 
+import hashlib
 import io
 import os
 import tempfile
@@ -27,6 +33,7 @@ from . import effects, lens
 from . import retouch
 from .decode import load_source
 from .develop import EditSettings, render_full
+from .move import publish_new
 from .presets import Preset
 
 FORMATS = {"jpeg": ".jpg", "webp": ".webp"}
@@ -98,7 +105,8 @@ def plan_outputs(photos: Iterable[Path], presets: Iterable[Preset], dest: Path, 
     """One target per photo and preset: ``dest/<preset id>/<stem><ext>``.
 
     Different sources sharing a stem get ``-2``, ``-3`` ... in input order, so a batch never overwrites
-    itself. The same photo listed twice is exported once. Files left by an earlier export are replaced.
+    itself. The same photo listed twice is exported once. An earlier export of the same photo is replaced when it is
+    written; any other file at a name is left alone and the new file takes the next free one (``_save_atomic``).
     """
     ext = FORMATS[fmt]
     presets = list(presets)
@@ -195,7 +203,30 @@ def xmp_packet(keywords: Iterable[str]) -> bytes | None:
     return build(words) if words else None
 
 
-def _save_atomic(img: Image.Image, path: Path, fmt: str, quality: int, keywords: Iterable[str] = ()) -> None:
+_TAG_SOFTWARE = 0x0131
+_MARK = "Fotothiki export"
+
+
+def export_mark(photo: Path) -> str:
+    """The mark an export of ``photo`` carries: the same photo (by its path) always gives the same text."""
+    code = hashlib.sha1(os.fsencode(os.fspath(photo))).hexdigest()[:16]
+    return f"{_MARK} {code}"
+
+
+def is_export_of(path: Path, photo: Path) -> bool:
+    """True when the file at ``path`` is an earlier export of ``photo``: a picture whose EXIF "Software" holds
+    ``photo``'s mark. Anything else, or anything unreadable, is not (and so is never replaced)."""
+    try:
+        with Image.open(path) as img:
+            return img.getexif().get(_TAG_SOFTWARE) == export_mark(photo)
+    except Exception:  # noqa: BLE001 - not an image, damaged, a folder ...: not ours
+        return False
+
+
+def _save_atomic(img: Image.Image, path: Path, fmt: str, quality: int, keywords: Iterable[str] = (),
+                 *, source: Path | None = None) -> Path:
+    """Write ``img`` to ``path`` and return the path it really got. An export of ``source`` made earlier is
+    replaced; any other file is never touched: the new file takes the next free name."""
     path.parent.mkdir(parents=True, exist_ok=True)
     icc = srgb_icc_profile()
     if fmt == "jpeg":
@@ -207,11 +238,28 @@ def _save_atomic(img: Image.Image, path: Path, fmt: str, quality: int, keywords:
     xmp = xmp_packet(keywords)
     if xmp is not None:
         opts["xmp"] = xmp
+    if source is not None:
+        exif = Image.Exif()
+        exif[_TAG_SOFTWARE] = export_mark(source)
+        opts["exif"] = exif.tobytes()
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}-", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as fh:
             img.save(fh, **opts)
-        os.replace(tmp, path)
+        n = 1
+        while True:  # the name asked for, then -2, -3 ...
+            final = path if n == 1 else path.with_name(f"{path.stem}-{n}{path.suffix}")
+            if os.path.lexists(final):
+                if source is not None and is_export_of(final, source):
+                    os.replace(tmp, final)  # this photo's own earlier export: the one thing a new export replaces
+                    return final
+            else:
+                try:
+                    publish_new(Path(tmp), final)  # never over a file that appeared since the check
+                    return final
+                except FileExistsError:
+                    pass
+            n += 1
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
@@ -219,10 +267,14 @@ def _save_atomic(img: Image.Image, path: Path, fmt: str, quality: int, keywords:
 
 def render_photo(photo: Path, settings: EditSettings) -> Image.Image:
     """Decode ``photo`` and render it at full resolution with its edits, Remove spots, crop and effects: an 8-bit
-    sRGB picture. Export and sharing both start here, so a shared photo looks exactly like an exported one."""
-    src = load_source(Path(photo))
+    sRGB picture. Export and sharing both start here, so a shared photo looks exactly like an exported one.
+    A photo shown only from its preview is refused: a preview is never exported or shared as the photo."""
+    from . import cloud
+
+    original = cloud.original_path(Path(photo))
+    src = load_source(original, allow_preview=False)
     if settings.lens.active():
-        src = lens.correct_source(src, settings.lens, lens.focal35_of(Path(photo)))
+        src = lens.correct_source(src, settings.lens, lens.focal35_of(original))
     linear = retouch.apply(src.linear, settings.spots)
     rgb = cropmod.apply(render_full(linear, settings, src.scene_referred), settings.crop)
     del linear
@@ -263,12 +315,10 @@ def export_photo(
     for target in targets:
         if cancel is not None and cancel.is_set():
             return
-        if keywords:
-            _save_atomic(fit_image(image, target.preset, fit), target.path, fmt, quality, keywords)
-        else:
-            _save_atomic(fit_image(image, target.preset, fit), target.path, fmt, quality)
+        written = _save_atomic(fit_image(image, target.preset, fit), target.path, fmt, quality, keywords,
+                               source=photo)
         if on_written is not None:
-            on_written(target.path)
+            on_written(written)
 
 
 # ---------------------------------------------------------------------------

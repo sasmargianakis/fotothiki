@@ -226,10 +226,17 @@ def test_the_version_is_shown_and_matches_the_package(qapp):
     from fotothiki import __version__
     pyproject = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
     assert pyproject["project"]["version"] == __version__
+    from PySide6.QtGui import QTextDocument
+
+    from fotothiki import COPYRIGHT_URL
     dialog = HelpDialog(mac=False)
-    text = dialog.version_label.text()
+    html = dialog.version_label.text()
+    document = QTextDocument()
+    document.setHtml(html)
+    text = document.toPlainText()  # what is shown: "Guru-host" is a link since b298f47
     assert __version__ in text and "Fotothiki" in text and "GPL-3.0-or-later" in text
     assert "© 2026 Stylianos Asmargianakis, Guru-host" in text
+    assert f'href="{COPYRIGHT_URL}"' in html and dialog.version_label.openExternalLinks()
 
 
 def test_the_window_title_names_the_version(window):

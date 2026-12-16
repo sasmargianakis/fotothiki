@@ -4,8 +4,9 @@ The new name replaces the photo's *base name* (see ``move.base_name``) in every 
 photo itself and its partners in the same folder (``X.JPG`` + ``X_edited.jpg``, ``DSC1.ARW`` + ``DSC1.JPG``),
 each keeping its own ending, plus each file's edit sidecar (``.fotothiki/<name>.json``). Contents never change.
 
-Nothing is ever overwritten: a name that is taken (by a file that is not the one being renamed) is a problem
-before anything starts, and is checked again right before each rename. When a file in the middle fails, the
+Nothing is ever overwritten: a name that is taken (by a file that is not the one being renamed, or by edits
+left with no photo) is a problem before anything starts, and is checked again right before each rename; the
+rename itself refuses a name that was taken in the meantime (``move.publish_new``). When a file in the middle fails, the
 ones already renamed are put back. A name that differs from the old one only in letter case goes through a
 temporary name, so it works on case-insensitive file systems as well.
 
@@ -19,7 +20,7 @@ import os
 from pathlib import Path
 
 from .folders import BAD_CHARS
-from .move import EDITED_SUFFIX, Step, _renamed, base_name, partners
+from .move import EDITED_SUFFIX, Step, _renamed, base_name, partners, publish_new
 from .sidecar import sidecar_path
 
 TMP_SUFFIX = ".fotothiki-rename"
@@ -45,6 +46,15 @@ def _taken(step: Step) -> bool:
     return os.path.lexists(step.target) and not _same_file(step.source, step.target)
 
 
+def _stray_sidecar(step: Step) -> bool:
+    """True when ``step``'s target already has an edits file that is not its source's own (settings left by a
+    Trash that could not take them): the renamed photo would take them over."""
+    new = sidecar_path(step.target)
+    if not os.path.lexists(new):
+        return False
+    return not _same_file(sidecar_path(step.source), new)
+
+
 def problem(photo: Path, new_base: str) -> str:
     """Why ``new_base`` will not do as the photo's new name, as a sentence ("" when it will)."""
     photo = Path(photo)
@@ -67,6 +77,8 @@ def problem(photo: Path, new_base: str) -> str:
             return "That name is too long."
         if _taken(step):
             return f"{step.target.name} is already in this folder."
+        if _stray_sidecar(step):
+            return f"Edits named {step.target.name} are already in this folder."
     return ""
 
 
@@ -76,6 +88,9 @@ def run(steps: list[Step]) -> list[Step]:
     done: list[tuple[Path, Path]] = []
     try:
         for step in steps:
+            if _stray_sidecar(step):
+                raise FileExistsError(errno.EEXIST, "edits with that name are already in the folder",
+                                      str(sidecar_path(step.target)))
             _rename_one(step.source, step.target)
             done.append((step.source, step.target))
             old = sidecar_path(step.source)
@@ -106,9 +121,9 @@ def _rename_one(source: Path, target: Path) -> None:
             temp = source.with_name(f"{source.name}{TMP_SUFFIX}{n}")
         os.rename(source, temp)
         try:
-            os.rename(temp, target)
+            publish_new(temp, target)
         except BaseException:
             os.rename(temp, source)
             raise
         return
-    os.rename(source, target)
+    publish_new(source, target)  # not a rename: one that appeared since the check above is never replaced

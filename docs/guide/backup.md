@@ -6,6 +6,8 @@ Backup keeps an encrypted copy of the folders you choose on storage of your own 
 It is encrypted on this computer before anything is sent. It needs [restic](https://restic.net) and
 OpenSSH; what you need and what has been tested is in [Backup and Sync](../backup-and-sync.md).
 
+[Storage sync](storage-sync.md) passes deletions on to every computer, so keep a separate backup.
+
 ## Set it up (once)
 
 ### 1. Open the Backup page

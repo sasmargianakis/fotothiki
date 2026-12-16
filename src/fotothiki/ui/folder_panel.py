@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import theme
-from ..core import folders, library
+from ..core import cloud, folders, library
 from ..core.foldersizes import format_size
 from ..backup import BackupManager
 from ..foldersizes import FolderSizes
@@ -420,7 +420,7 @@ class FolderPanel(QFrame):
         if root:
             item = QStandardItem(self._state.root_display(path))
         else:
-            item = QStandardItem(path.name or str(path))
+            item = QStandardItem(self._label(path))
         item.setData(path, _PATH_ROLE)
         item.setEditable(False)
         if root and not self._state.root_available(path):
@@ -432,6 +432,12 @@ class FolderPanel(QFrame):
         if not item.data(_LOADED_ROLE):
             item.appendRow(QStandardItem())  # placeholder so the row shows a chevron
         return item
+
+    @staticmethod
+    def _label(path: Path) -> str:
+        """A folder's name; with a cloud when none of its photos is on this computer (they show from previews)."""
+        name = path.name or str(path)
+        return f"{name}  \u2601" if cloud.only_here_as_previews(path) else name
 
     def _ensure_loaded(self, item: QStandardItem) -> None:
         if item.data(_LOADED_ROLE):
@@ -464,7 +470,11 @@ class FolderPanel(QFrame):
                     item.insertRow(row, [new_item])
                     have[sub] = new_item
             for r in range(item.rowCount()):
-                sync(item.child(r))
+                child = item.child(r)
+                label = self._label(child.data(_PATH_ROLE))
+                if child.text() != label:
+                    child.setText(label)  # its photos came here, or left
+                sync(child)
 
         # Rows going away must not move the tree's current row to a neighbour (that would open it).
         self._syncing = True

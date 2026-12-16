@@ -31,6 +31,7 @@ class GalleryBar(QFrame):
         self.setStyleSheet(float_bar_stylesheet("galleryBar"))
 
         self.message = QLabel()
+        self.message.setTextFormat(Qt.TextFormat.PlainText)
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
         self.progress.setFixedWidth(theme.FLOAT_BAR_PROGRESS_W)
@@ -86,12 +87,12 @@ class GalleryBar(QFrame):
             done, total, bytes_done, bytes_total = m.progress
             self.progress.setRange(0, max(1, bytes_total))
             self.progress.setValue(min(bytes_done, max(1, bytes_total)))
-            self.message.setText(running_text(done, total))
+            self.message.setText(self._manager.bringing or running_text(done, total))
             self.cancel_button.setEnabled(True)
             self._parts(running=True)
         elif result is not None:
             if result.state == share.DONE and result.online:
-                self.message.setText(online_text(result.title, result.adding))
+                self.message.setText(result.message or online_text(result.title, result.adding))
                 self.copy_button.setText("Copy link")
                 self._parts(copy=True)
             else:
@@ -107,7 +108,7 @@ class GalleryBar(QFrame):
         if self._manager.job_state == RUNNING and not self.isHidden():
             self.progress.setRange(0, max(1, bytes_total))
             self.progress.setValue(min(bytes_done, max(1, bytes_total)))
-            self.message.setText(running_text(done, total))
+            self.message.setText(self._manager.bringing or running_text(done, total))
 
     def copy_link(self) -> None:
         result = self._manager.result

@@ -59,7 +59,13 @@ with a 4xx/5xx status. Dates are `YYYY-MM-DD`, times ISO 8601 with offset.
   storage failed.
 - `PUT /api/v1/galleries/<slug>/photos/<name>/<kind>` (`kind` is `full`, `view` or `thumb`), body = the
   raw JPEG, `Content-Type: image/jpeg`, header `X-Taken-At: <ISO time>` (optional; used for order).
-  Replaces the file if it is there. 413 over 60 MB, 415 if the body does not start with a JPEG marker
+  Replaces the file if it is there. Optional header `X-Edition: <16-32 lowercase hex characters>`, the same
+  value on all three kinds of one version of a photo: the files are kept apart (`<kind>/<name>.g<edition>`)
+  and the photo shown changes to the whole new edition in one step, when the third kind has arrived, so a
+  visitor never gets a mix of old and new files, and an interrupted upload leaves the old edition as it was.
+  `complete` in the answer is then true only for the file that completes the edition. The files of a replaced
+  edition are removed by the sweep a day later. Without the header the file is written in place as before
+  (older apps); sending one that way to a photo with an edition first returns the photo to plain files. 413 over 60 MB, 415 if the body does not start with a JPEG marker
   (`FF D8 FF`). → 200 `{"name", "kind", "bytes", "complete"}`.
 - `DELETE /api/v1/galleries/<slug>/photos/<name>` → 204; 500 if its files could not be removed (the photo
   is then still listed; try again).
@@ -85,7 +91,7 @@ Photos and pages carry `Cache-Control: private, max-age=3600` so a shared cache 
   photo download.
 - `GET /g/<slug>/all.zip`: every complete photo's `full` file in one zip, stored (not compressed: JPEGs do
   not shrink), streamed as it is read, with a `Content-Length` worked out in advance so browsers show
-  progress. ZIP64 when needed (over 4 GB or 65 535 files). File name `<title> <date>.zip`. Counts one
+  progress. It is built at the moment of the request from each photo's shown edition, so it never holds an old and a new file of the same photo. ZIP64 when needed (over 4 GB or 65 535 files). File name `<title> <date>.zip`. Counts one
   zip download.
 - Gone or unknown slug: the "no longer here" page with status 404 (`/g/...` paths) or 404 plain text for
   the image paths.

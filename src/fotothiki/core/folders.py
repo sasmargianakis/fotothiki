@@ -5,10 +5,10 @@ overwrite: a name that is taken is refused (rename, new folder) or gets ``-2`` (
 to another drive is copied into a temporary folder this call creates next to its new place (a folder that is
 already there is never touched), every file checked by size, the temporary folder renamed into place, and only
 then is the old copy removed, and only what was copied and has not changed since: a file added or edited
-meanwhile, or anything that cannot be deleted, stays (``left_behind``). Symlinks are copied as symlinks and
-empty folders too. A folder that cannot be read, a symlink the new drive cannot hold, or a fifo, socket or device
-makes the move fail; so does cancelling. Either way the temporary folder is removed and the old folder is
-untouched. The ``.fotothiki`` sidecar folders inside go along like any other folder.
+meanwhile, or anything that cannot be deleted, stays (``left_behind``). A linked root cannot move across drives.
+Links inside the folder are copied as links and empty folders are preserved. An unreadable folder, an
+unsupported link, a fifo, socket or device makes the move fail. Failure or cancellation removes the temporary
+folder and leaves the old folder untouched. The ``.fotothiki`` sidecar folders go along like any other folder.
 """
 
 from __future__ import annotations
@@ -152,6 +152,9 @@ class FolderMoveResult:
 
 
 def count_files(folder: Path) -> int:
+    # os.walk follows a link passed as its starting directory even with followlinks=False.
+    if folder.is_symlink():
+        return 0
     total = 0
     for _dir, _subdirs, files in os.walk(folder):
         total += len(files)
@@ -176,6 +179,9 @@ def move_folder(folder: Path, target: Path, cancelled: Callable[[], bool] | None
             return result
     part: Path | None = None
     try:
+        root = folder.lstat()
+        if stat.S_ISLNK(root.st_mode):
+            raise OSError(errno.ELOOP, "A symbolic link to a folder cannot be moved across drives.", str(folder))
         # A staging folder only this call knows about: a folder that was already there is never touched.
         part = Path(tempfile.mkdtemp(dir=target.parent, prefix=target.name + ".", suffix=PART_SUFFIX))
         manifest = _copy_tree(folder, part, cancelled, progress)
@@ -183,6 +189,8 @@ def move_folder(folder: Path, target: Path, cancelled: Callable[[], bool] | None
             result.cancelled = True
             shutil.rmtree(part, ignore_errors=True)
             return result
+        if not os.path.samestat(root, folder.lstat()):
+            raise OSError(errno.EBUSY, "The source folder changed while it was being copied.", str(folder))
         if target.exists():
             raise FileExistsError(errno.EEXIST, "Something with that name is already there.", str(target))
         os.rename(part, target)
@@ -193,20 +201,66 @@ def move_folder(folder: Path, target: Path, cancelled: Callable[[], bool] | None
         return result
     result.target = target
     # Everything is safely in its new place; only now does what was copied go from the old place.
-    result.left_behind = not _remove_copied(folder, manifest)
+    result.left_behind = not _remove_copied(folder, root, target, manifest)
     return result
 
 
 @dataclass
 class _Manifest:
     """What ``_copy_tree`` copied, by path relative to the source."""
-    files: dict[str, tuple[int, int]]  # (size, st_mtime_ns) when it was copied
+    files: dict[str, os.stat_result]  # identity and timestamps at the start of the copy
     links: list[str]
     dirs: list[str]  # "." is the folder itself
 
 
 def _raise(exc: OSError) -> None:
     raise exc
+
+
+def _make_dir(path: Path) -> None:
+    """Make a new folder; FileExistsError when the drive counts the name as one that is there already."""
+    path.mkdir()
+
+
+def _create_new(path: Path):
+    """Open a new file for writing; FileExistsError when the drive counts the name as one that is there already
+    (a case-insensitive drive such as exFAT, or one that treats equal accents as one name)."""
+    return open(path, "xb")
+
+
+def _collision(name: str, dst: Path) -> OSError:
+    return OSError(errno.EEXIST, f"{name} would have the same name as another file or folder on the new drive "
+                   "(it does not tell capital and small letters, or some accents, apart).", str(dst))
+
+
+def _verify_one_to_one(part: Path, manifest: _Manifest) -> None:
+    """The copy holds one entry for every entry of the source, and each is there with its size: no two names
+    were folded into one, nothing is missing. Raises OSError, and the source is then left whole."""
+    expected = len(manifest.files) + len(manifest.links) + len(manifest.dirs) - 1  # "." is the folder itself
+    found = 0
+    for _dirpath, subdirs, files in os.walk(part, onerror=_raise):
+        found += len(subdirs) + len(files)
+    if found != expected:
+        raise OSError(errno.EIO, f"The copy holds {found} items where the folder has {expected}.", str(part))
+    for rel, before in manifest.files.items():
+        try:
+            ok = os.lstat(part / rel).st_size == before.st_size
+        except OSError:
+            ok = False
+        if not ok:
+            raise OSError(errno.EIO, f"The copy of {Path(rel).name} is missing or not complete.", str(part / rel))
+    for rel in manifest.links:
+        if not (part / rel).is_symlink():
+            raise OSError(errno.EIO, f"The copy of {Path(rel).name} is missing.", str(part / rel))
+    for rel in manifest.dirs:
+        if not (part / rel).is_dir():
+            raise OSError(errno.EIO, f"The copy of the folder {Path(rel).name} is missing.", str(part / rel))
+
+
+def _unchanged(before: os.stat_result, now: os.stat_result) -> bool:
+    return (stat.S_ISREG(now.st_mode) and os.path.samestat(before, now)
+            and before.st_size == now.st_size and before.st_mtime_ns == now.st_mtime_ns
+            and before.st_ctime_ns == now.st_ctime_ns)
 
 
 def _copy_tree(source: Path, part: Path, cancelled, progress) -> _Manifest | None:
@@ -220,7 +274,11 @@ def _copy_tree(source: Path, part: Path, cancelled, progress) -> _Manifest | Non
         here = Path(dirpath)
         rel_here = here.relative_to(source)
         into = part / rel_here
-        into.mkdir(parents=True, exist_ok=True)
+        if rel_here != Path("."):
+            try:
+                _make_dir(into)  # never "exist_ok": a folder already there is one this walk made under a look-alike name
+            except FileExistsError:
+                raise _collision(rel_here.name, into) from None
         manifest.dirs.append(str(rel_here))
         counted = set(files)
         for name in subdirs + files:
@@ -233,6 +291,8 @@ def _copy_tree(source: Path, part: Path, cancelled, progress) -> _Manifest | Non
             if stat.S_ISLNK(st.st_mode):
                 try:
                     os.symlink(os.readlink(src), dst, target_is_directory=src.is_dir())
+                except FileExistsError:
+                    raise _collision(name, dst) from None
                 except OSError as exc:
                     raise OSError(errno.EPERM, f"The new place cannot hold the shortcut (symbolic link) "
                                   f"{name}.", str(dst)) from exc
@@ -240,13 +300,17 @@ def _copy_tree(source: Path, part: Path, cancelled, progress) -> _Manifest | Non
             elif stat.S_ISDIR(st.st_mode):
                 continue  # made when the walk gets to it
             elif stat.S_ISREG(st.st_mode):
-                shutil.copy2(src, dst)
+                try:
+                    _create_new(dst).close()  # reserved first: never over another name's copy
+                except FileExistsError:
+                    raise _collision(name, dst) from None
+                shutil.copy2(src, dst)  # into our own empty reservation
                 after = os.lstat(src)
-                if (after.st_size, after.st_mtime_ns) != (st.st_size, st.st_mtime_ns):
+                if not _unchanged(st, after):
                     raise OSError(errno.EBUSY, f"{name} changed while it was being copied.", str(src))
                 if dst.stat().st_size != st.st_size:
                     raise OSError(errno.EIO, f"The copy of {name} is not complete.", str(dst))
-                manifest.files[rel] = (st.st_size, st.st_mtime_ns)
+                manifest.files[rel] = st
             else:
                 raise OSError(errno.EPERM, f"{name} is not an ordinary file or folder and cannot be copied.",
                               str(src))
@@ -254,6 +318,7 @@ def _copy_tree(source: Path, part: Path, cancelled, progress) -> _Manifest | Non
                 done += 1
                 if progress is not None:
                     progress(done, total)
+    _verify_one_to_one(part, manifest)
     for rel in manifest.dirs:  # folder dates and permissions, now that nothing more goes into them
         try:
             shutil.copystat(source / rel, part / rel)
@@ -262,29 +327,61 @@ def _copy_tree(source: Path, part: Path, cancelled, progress) -> _Manifest | Non
     return manifest
 
 
-def _remove_copied(folder: Path, manifest: _Manifest) -> bool:
+def _remove_copied(folder: Path, root: os.stat_result, target: Path, manifest: _Manifest) -> bool:
     """Remove from the old place what was copied and is unchanged. True when the old folder is gone."""
-    for rel, (size, mtime) in manifest.files.items():
-        path = folder / rel
+    # Anchor every removal to the original directory, even if its path becomes a link during cleanup.
+    if not hasattr(os, "fwalk") or os.unlink not in os.supports_dir_fd or os.rmdir not in os.supports_dir_fd:
+        return False
+    try:
+        fd = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
         try:
-            st = os.lstat(path)
-            if stat.S_ISREG(st.st_mode) and (st.st_size, st.st_mtime_ns) == (size, mtime):
-                os.unlink(path)
-        except OSError:
-            pass
-    for rel in manifest.links:
-        path = folder / rel
-        try:
-            if path.is_symlink():
-                os.unlink(path)
-        except OSError:
-            pass
-    for rel in sorted(manifest.dirs, key=lambda r: len(Path(r).parts), reverse=True):
-        try:
-            os.rmdir(folder / rel)  # only when empty: anything new or changed keeps its folder
-        except OSError:
-            pass
-    return not os.path.lexists(folder)
+            if not os.path.samestat(root, os.fstat(fd)) or not os.path.samestat(root, folder.lstat()):
+                return False
+            _remove_contents(fd, target, manifest)
+        finally:
+            os.close(fd)
+        if not os.path.samestat(root, folder.lstat()):
+            return False
+        os.rmdir(folder)
+    except OSError:
+        return False
+    return True
+
+
+def _matches_copy(parent: int, name: str, before: os.stat_result, copy: Path) -> bool:
+    """Even a change time can repeat on a coarse clock. Compare the bytes and recheck both names."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(name, flags, dir_fd=parent), "rb") as src, os.fdopen(os.open(copy, flags), "rb") as dst:
+        saved = os.fstat(dst.fileno())
+        if not _unchanged(before, os.fstat(src.fileno())) or not stat.S_ISREG(saved.st_mode):
+            return False
+        if saved.st_size != before.st_size:
+            return False
+        while chunk := src.read(1024 * 1024):
+            if dst.read(len(chunk)) != chunk:
+                return False
+        return (not dst.read(1) and _unchanged(saved, copy.lstat())
+                and _unchanged(before, os.stat(name, dir_fd=parent, follow_symlinks=False)))
+
+
+def _remove_contents(fd: int, target: Path, manifest: _Manifest) -> None:
+    # Only use a single name relative to its open parent. A multi-part path could follow a new link.
+    links, dirs = set(manifest.links), set(manifest.dirs)
+    for here, subdirs, files, parent in os.fwalk(".", topdown=False, follow_symlinks=False, dir_fd=fd):
+        for name in files + subdirs:
+            rel = str(Path(here) / name)
+            try:
+                st = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                if rel in manifest.files:
+                    before = manifest.files[rel]
+                    if _unchanged(before, st) and _matches_copy(parent, name, before, target / rel):
+                        os.unlink(name, dir_fd=parent)
+                elif stat.S_ISLNK(st.st_mode) and rel in links:
+                    os.unlink(name, dir_fd=parent)
+                elif stat.S_ISDIR(st.st_mode) and rel in dirs:
+                    os.rmdir(name, dir_fd=parent)  # only when empty
+            except OSError:
+                pass
 
 
 def remap(path: Path, old: Path, new: Path) -> Path | None:

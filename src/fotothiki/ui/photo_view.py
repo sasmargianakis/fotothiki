@@ -406,6 +406,7 @@ class PhotoView(QWidget):
             self._remove_shortcuts.append(shortcut)
 
         state.currentPhotoChanged.connect(self._on_photo)
+        state.photoFileChanged.connect(self._on_file_changed)
         state.zoomModeChanged.connect(self._on_zoom)
         for keys, action in ((QKeySequence.StandardKey.ZoomIn, state.zoom_in), ("Ctrl+=", state.zoom_in),
                              (QKeySequence.StandardKey.ZoomOut, state.zoom_out), ("Ctrl+0", lambda: state.set_zoom_mode("fit"))):
@@ -520,6 +521,12 @@ class PhotoView(QWidget):
         self._request_thumbnail(path)
         self.update()
         self._schedule()
+
+    def _on_file_changed(self, path: Path) -> None:
+        """Its original arrived (it was shown from its preview): decode it again, from the original."""
+        self._entries.pop(path, None)
+        if path == self._path:
+            self._on_photo(path)
 
     def _request_thumbnail(self, path: Path) -> None:
         if self._loader.pixmap(path) is None:

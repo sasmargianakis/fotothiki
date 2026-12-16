@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import threading
+import uuid
 from collections import deque
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -21,7 +22,7 @@ from typing import Any
 
 from PIL import Image
 
-from . import galleries
+from . import cloud, galleries
 from .develop import EditSettings
 from .export import default_workers, render_photo, srgb_icc_profile
 from .galleries import SIZE_LARGE, Record
@@ -228,7 +229,7 @@ class ShareRun:
         request = self.request
         for photo in request.photos:
             if photo.path not in self._taken:
-                self._taken[photo.path] = self._taken_of(photo.path)
+                self._taken[photo.path] = self._taken_of(cloud.original_path(photo.path))
         days = [t.date() for t in self._taken.values()] or [self._today()]
         first, last = min(days), max(days)
         if not self.slug:
@@ -357,9 +358,10 @@ class ShareRun:
     def _send(self, path: Path, files: ShareFiles) -> None:
         name = self.names[path]
         taken = self._taken[path].astimezone().isoformat(timespec="seconds")
+        edition = uuid.uuid4().hex  # the server shows these three files together, or keeps the old ones
         for kind in ("thumb", "view", "full"):
             data = getattr(files, kind)
-            self._client.put_photo(self.slug, name, kind, data, taken, self._cancel)
+            self._client.put_photo(self.slug, name, kind, data, taken, self._cancel, edition)
         self.done.add(path)
         self._record.set_source(self.slug, path, name)
         self._record.save()
