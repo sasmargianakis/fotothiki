@@ -4,7 +4,7 @@
 
 Work on a photo on Studio PC, then pick up where you left off on Laptop. Each computer sends its
 changes to storage you choose and picks up changes from there. The computers can be on at different
-times. The Android app can join too, see [Add your phone](#add-your-phone). You don't need a Fotothiki account.
+times. Your phone can open the same library, see [Your phone](#your-phone). You don't need a Fotothiki account.
 
 **Anyone who can read the storage can see your photos.** Fotothiki keeps them as plain files in the
 same folders, without encrypting them. Choose storage only you can reach.
@@ -99,26 +99,16 @@ If the download won't fit, the window shows how much room you have and how much 
 
 ![Joining with 18 GB free and 26 GB to download](../images/guide/storage-join-too-big.jpg)
 
-## Add your phone
+## Your phone
 
-Install the Android app ([how](../install.md#android)). On its first screen press **Set up…**, or later
-open **Sync** at the bottom. Enter the same storage as on your computers and
-press **Test connection**, then **Next**. Name the phone and press **Turn on and compare**. As on a
-computer, nothing is copied until you see the comparison and press **Start**.
+The [Android app](phone.md) opens the same library to browse, share and export photos, and, once you
+turn on editing, to add tags and change Light and Crop. It doesn't join as a device. It reads the
+storage and loads photos as you look at them.
 
-![Setting up storage sync on the phone](../images/guide/phone-setup.jpg)
-
-The phone starts with **Previews only**. It shows every photo from a small preview and you can tag
-and edit them. **Full size** gets one photo's original, and **Export** gets it before making the copy.
-On an album, **Keep on this phone** brings that album's originals for use offline. Under
-**Sync → Settings**, **Free up space…** removes them again and **Wi-Fi only** keeps transfers off
-mobile data. **What this phone keeps** also offers **Keep chosen folders** and **Everything**.
-
-The phone shows photos only. Videos and other files stay on the storage and your computers.
-
-| Library | Album | Edit |
-|---|---|---|
-| ![Folders on the phone](../images/guide/phone-library.jpg) | ![An album on the phone](../images/guide/phone-album.jpg) | ![Light sliders and Auto on the phone](../images/guide/phone-edit.jpg) |
+For the phone, each computer that keeps originals puts copies of its photos on the storage as it
+syncs: a thumbnail, a viewing copy in WebP format, and for RAW files an editing preview. The status
+shows **Syncing · previews** while it does. **Sync now** also checks for copies that are missing. A
+computer with **Previews only** has no originals and makes none.
 
 ## What this computer keeps
 

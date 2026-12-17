@@ -19,6 +19,18 @@ import phone_sync
 from fotothiki.core import sidecar, develop, held
 
 
+def check_viewer_cache(tmp):
+    """The viewer uses Android cacheDir, not the existing editor cache in filesDir."""
+    context = SimpleNamespace(getCacheDir=lambda: tmp / "cache", getFilesDir=lambda: tmp / "files")
+    viewer = phone.viewer_cache(SimpleNamespace(getApplicationContext=lambda: context), "a" * 32)
+    try:
+        assert viewer.cache.parent == tmp / "cache"
+        assert viewer.offline.parent == tmp / "files"
+        assert viewer.limit == 25_000_000_000 and viewer.wifi_only
+    finally:
+        viewer.close()
+
+
 def check(root):
     phone.start(str(root))
     camera = root.parent / "Camera.jpg"
@@ -525,6 +537,8 @@ def check_place(tmp):
 
 
 if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        check_viewer_cache(Path(tmp))
     with tempfile.TemporaryDirectory() as tmp:
         check(Path(tmp).resolve() / "library")
     with tempfile.TemporaryDirectory() as tmp:

@@ -14,10 +14,11 @@ android {
     compileSdk = 36
     defaultConfig {
         applicationId = "org.fotothiki"
+        manifestPlaceholders["appLabel"] = "Fotothiki"
         minSdk = 29
         targetSdk = 36
-        versionCode = 20100  // major * 10000 + minor * 100 + patch, the desktop's version
-        versionName = "2.1.0"
+        versionCode = 20200  // major * 10000 + minor * 100 + patch, the desktop's version
+        versionName = "2.2.0"
         ndk { abiFilters += abis }  // phones, and the emulator on this computer
     }
     // Release signing comes from the environment (build.sh reads ~/.android/fotothiki-release.env), never from
@@ -34,6 +35,13 @@ android {
         }
     }
     buildTypes {
+        getByName("debug") {
+            if (providers.gradleProperty("sideBySide").orNull == "true") {
+                applicationIdSuffix = ".dev"
+                versionNameSuffix = "-dev"
+                manifestPlaceholders["appLabel"] = "Fotothiki Dev"
+            }
+        }
         getByName("release") {
             isMinifyEnabled = false  // Kotlin is small; Python and its native code are not touched by R8 anyway
             if (releaseKey != null) signingConfig = signingConfigs.getByName("release")
@@ -84,7 +92,7 @@ chaquopy {
             // The desktop app's own code, unchanged: core/ (images, connectors, the sync engine) and the storage
             // sync manager, which runs here on core/eventloop.py instead of Qt (phone_sync.py).
             srcDir("../../../../src")
-            include("fotothiki/__init__.py", "phone.py", "phone_place.py", "phone_sync.py",
+            include("fotothiki/__init__.py", "phone.py", "phone_viewer.py", "phone_tags.py", "phone_editor.py", "phone_place.py", "phone_sync.py",
                 "fotothiki/storagesync.py", "fotothiki/relay_guard.py", "fotothiki/core/**/*.py")
         }
     }

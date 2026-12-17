@@ -45,6 +45,25 @@ def check_login_delete():
     return json.dumps({"was_there": before, "gone": secrets.get_secret("fotothiki-check") is None})
 
 
+def viewer_cache(context, library_id):
+    """Call on the viewer worker only. Android can reclaim cacheDir independently of filesDir."""
+    from fotothiki.core.storagesync.viewer_cache import ViewerCache
+
+    app = context.getApplicationContext()
+
+    def wifi():
+        from java import jclass
+
+        NetworkCapabilities = jclass("android.net.NetworkCapabilities")
+
+        manager = app.getSystemService("connectivity")
+        network = manager.getActiveNetwork()
+        caps = manager.getNetworkCapabilities(network) if network else None
+        return bool(caps and caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
+
+    return ViewerCache(Path(str(app.getCacheDir())), Path(str(app.getFilesDir())), library_id, wifi)
+
+
 def start(folder, private=None):
     global root
     # Settings, the sync's own records and the cache live in the app's private folder ``private`` (by default two

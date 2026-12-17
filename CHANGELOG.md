@@ -1,5 +1,34 @@
 # Changelog
 
+## 2.2.0 (2026-12-17)
+
+> **Before upgrading Android from 2.1.0** — The new app requires connected storage.
+> It cannot open your old phone-only library or upload pending changes from it.
+> Stay on 2.1.0 until you have finished syncing and verified a backup of local photos and edits.
+> An update leaves local files in place. Uninstalling or clearing app data deletes private copies.
+
+### Browse a large library on Android
+
+- Browse the folders on your storage without downloading the whole library. Thumbnails load
+  as you scroll. Open a photo to see a WebP copy up to 2048 pixels on the long side.
+- Swipe between photos, pinch to zoom and long-press to share, export or save a selection offline.
+- Set a cache limit in Storage (25 GB by default). Albums saved offline use separate space.
+  Clearing temporary files or removing offline copies leaves the catalogue and originals intact.
+
+### Edit and share
+
+- Each session starts read-only. Enable editing in Storage to sync tags and photo adjustments.
+- Adjust Light with six sliders or Auto. Hold to see the original, straighten, rotate or crop
+  using the same social media shapes as on desktop. Share the result before saving.
+- Editing a JPEG fetches the original. RAW editing uses a smaller PNG when available.
+  Full-size export uses the original. Interrupted saves stay on the phone for retry in Storage.
+
+### Upgrading
+
+- Update a desktop with the originals and choose **Sync now** to prepare missing viewing copies.
+  Originals stay on storage. Older clients that request editing previews for every photo can
+  still trigger those uploads. Existing previews are preserved.
+
 ## 2.1.0 (2026-12-16)
 
 Storage sync and the first Android app.

@@ -22,6 +22,8 @@ DEVICES = f"{AREA}/devices"
 LOG = f"{AREA}/log"
 INDEX = f"{AREA}/index"
 PREVIEWS = f"{AREA}/previews"
+# Bump for incompatible changes to rendering or encoding. Legacy thumbnail names stay stable.
+DISPLAYS = f"{AREA}/display/v1"
 THUMBS = f"{AREA}/thumbs"
 STAGING = f"{AREA}/staging"
 SCRATCH = f"{AREA}/scratch"  # Test connection works here and cleans up after itself
@@ -157,6 +159,13 @@ def thumb_file(fingerprint: str, edits: str = "") -> str:
     if edits and not _EDITS.match(edits):
         raise LayoutError("That is not an edits code.")
     return _hashed(THUMBS, fingerprint, f".{edits}.jpg" if edits else ".jpg")
+
+
+def display_file(fingerprint: str, edits: str = "") -> str:
+    """The edited browsing image. Never use as an unedited source."""
+    if edits and not _EDITS.fullmatch(edits):
+        raise LayoutError("That is not an edits code.")
+    return _hashed(DISPLAYS, fingerprint, f".{edits}.webp" if edits else ".webp")
 
 
 def thumb_name(path: str) -> tuple[str, str] | None:

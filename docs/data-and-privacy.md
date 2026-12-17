@@ -1,7 +1,7 @@
 # Data and privacy
 
 This page lists what Fotothiki stores, where, and what can leave your computer. It was written from the
-source code of version 2.0.0. If you find a difference, please report it (see [SECURITY.md](../SECURITY.md)
+source code of version 2.0.0; the section on [the Android app](#the-android-app) from version 2.2.0. If you find a difference, please report it (see [SECURITY.md](../SECURITY.md)
 for anything that affects safety).
 
 In short: the app does not collect usage data, has no telemetry and does not check for updates. It makes
@@ -134,6 +134,7 @@ Nothing leaves by default. There is no telemetry and no update check.
 | Backup | See below. | Your SFTP server |
 | Sync | See below. | Your other computer |
 | Take over the other computer's scan | See below. | Your other computer |
+| The Android app | See [The Android app](#the-android-app). | Your storage |
 
 ### Shared galleries
 
@@ -223,6 +224,27 @@ reinstalled.
 
 The app's key has no passphrase, so anyone who can read your settings folder can use it to log in to the
 servers it was installed on. Remove the key from the server's `authorized_keys` if you stop using it.
+
+## The Android app
+
+The phone app connects only to the storage you enter when you press **Open library**, and to the same
+storage later to refresh and load photos. It has no telemetry and no update check.
+
+**What it reads from the storage:** the library's records (the list of folders, photos, tags and edits),
+thumbnails, viewing copies, RAW editing previews and, when you edit a JPEG, export or save one, an original.
+
+**What it writes to the storage**, only with editing on, when you press **Done** or retry: the photo's
+settings file with your tags or edits, its new thumbnail and viewing copy, and a record of the change. It
+never uploads or changes an original and never deletes anything on the storage.
+
+**What it keeps on the phone**, in the app's private storage: the catalogue, the login (encrypted with a key
+in the Android Keystore), offline copies and tags or edits not yet sent. The cache is in Android's cache
+folder, which Android may clear when space is short. Android's own app backup is turned off for Fotothiki,
+so none of this goes into a phone backup. Uninstalling the app removes all of it.
+
+**What it puts in shared storage:** the JPEGs from **Share** and **Export**, in `Pictures/Exports`, where
+other apps can see them. They carry no metadata: no location, camera data or date. An original saved with
+**Original** goes where you choose and is the unchanged file.
 
 ## Removing your data
 

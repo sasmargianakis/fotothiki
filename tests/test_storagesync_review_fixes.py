@@ -611,6 +611,8 @@ def test_2_a_photo_replaced_by_another_program_in_that_moment_stays(tmp_path, mo
     done = b.sync()
     monkeypatch.undo()
     assert done_once and done.downloaded == 0 and target.read_bytes() == b"saved"
+    # Even on a drive whose change clock did not tick between the two saves.
+    monkeypatch.setattr(scan, "same_change", lambda before, now: True)
     b.sync()
     assert b.questions() == [(eng.CONFLICT, "album/p.jpg")]  # two versions now: the owner says which
     assert target.read_bytes() == b"saved" and library(storage)["album/p.jpg"] == b"edited on a"

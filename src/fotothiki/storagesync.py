@@ -29,8 +29,10 @@ from typing import TYPE_CHECKING
 
 try:
     from PySide6.QtCore import QObject, QTimer, Signal
+    _DESKTOP = True
 except ImportError:  # the phone app: the same manager on core/eventloop.py's stand-ins (mobile/app, phone_sync.py)
     from .core.eventloop import QObject, QTimer, Signal
+    _DESKTOP = False
 
 from .core import held, sshsetup
 from .core import storage_config as sc
@@ -1135,6 +1137,7 @@ class StorageSync(QObject):
         self._task_thread: threading.Thread | None = None
         self._task_kind = ""
         self._queued: list[tuple[str, Callable[[], tuple[bool, str, object]]]] = []
+        self._refresh_viewer = False
         self._sync_again = False  # the owner asked while something else held the state: sync as soon as it is free
         self._auto_again = False  # a change was noted while a sync ran: the automatic timer fires again
         self._check_cancel = threading.Event()
@@ -1553,6 +1556,7 @@ class StorageSync(QObject):
         cfg = self._config
         if not cfg.enabled or self._closing or self._run_thread is not None:
             return False
+        self._refresh_viewer = True
         if cfg.paused:
             cfg.paused = False
             self._save()
@@ -1646,6 +1650,9 @@ class StorageSync(QObject):
                 self._set_status(state=IDLE, problem=wait, message="")
                 self.changed.emit()
                 return False
+        refresh_viewer = self._refresh_viewer
+        if mode == "sync":
+            self._refresh_viewer = False
         to_free, self._to_free = (tuple(self._to_free), []) if mode == "sync" else ((), self._to_free)
         cfg = copy.deepcopy(candidate if candidate is not None else self._config)
         storage_changed = mode == "turn_on" and cfg.address() != self._config.address()
@@ -1703,6 +1710,8 @@ class StorageSync(QObject):
                     state.answer(kind, path, text, seen=seen)  # type: ignore[attr-defined]
                 done.answers_written = True
                 if mode == "sync":
+                    engine.publish_viewer = _DESKTOP
+                    engine.refresh_viewer = refresh_viewer
                     done.summary = engine.sync_once(cancel.is_set)
                     if expire_days and not local_busy():
                         # What this computer's holding folder held long enough leaves it, once a day: after this

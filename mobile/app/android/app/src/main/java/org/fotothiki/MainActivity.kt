@@ -43,6 +43,10 @@ class MainActivity : Activity() {
                 sync.real && sync.status().problem == "wifi") sync.syncNow()
         }
     }
+    lateinit var viewer: PyObject
+    var viewerEditing = false
+    private var viewing = false
+    var pendingOriginal: String? = null
     lateinit var root: LinearLayout
     lateinit var body: LinearLayout
     lateinit var top: LinearLayout
@@ -72,6 +76,11 @@ class MainActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
+            ) { back() }
+        }
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -91,6 +100,40 @@ class MainActivity : Activity() {
         val reopen = if (path != null && values != null) path to values else null
         if (intent.getBooleanExtra("fake", false) && applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0)
             sync = FakeSync()
+        // Choose the read-only path before placeReady, phone.start or RealSync.open.
+        // Old local libraries, pending changes and saved sync configuration stay untouched.
+        if (sync.real) {
+            viewing = true
+            page("Fotothiki")
+            hint("Opening albums…")
+            worker.execute {
+                if (isDestroyed) return@execute
+                try {
+                    Logins.init(applicationContext)
+                    viewer = module("phone_viewer").callAttr("start", applicationContext)!!
+                    val saved = viewer.callAttr("connected_before")!!.toBoolean()
+                    val warn = !prefs.getBoolean("storageWarningSeen", false) &&
+                        (prefs.getBoolean("local", false) || privateLibrary.list()?.isNotEmpty() == true)
+                    runOnUiThread {
+                        if (!isDestroyed) {
+                            if (saved) viewerHome(true) else viewerSetup()
+                            if (warn) android.app.AlertDialog.Builder(this)
+                                .setTitle("Fotothiki now requires storage")
+                                .setMessage("This version only shows photos on connected storage. " +
+                                    "It cannot open your previous phone library or upload pending changes. " +
+                                    "Your local files are still on this device. Do not uninstall Fotothiki " +
+                                    "or clear app data if you need those files.")
+                                .setPositiveButton("Understood") { _, _ ->
+                                    prefs.edit().putBoolean("storageWarningSeen", true).apply()
+                                }.show()
+                        }
+                    }
+                } catch (_: Exception) {
+                    runOnUiThread { if (!isDestroyed) message("Could not open the viewer.") }
+                }
+            }
+            return
+        }
         if (!placeReady()) return  // Place.kt: where the library lives is chosen first
         if (prefs.getBoolean("local", false)) page("Library") else welcome()
         worker.execute {
@@ -155,6 +198,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         generation++
+        if (viewing) worker.execute { if (::viewer.isInitialized) viewer.callAttr("close") }
         sync.listen(null)
         runCatching { (getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).unregisterNetworkCallback(network) }
         super.onDestroy()
@@ -169,6 +213,13 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
         super.onActivityResult(request, result, data)
+        if (viewing && request == ORIGINAL_REQUEST) {
+            val path = pendingOriginal
+            pendingOriginal = null
+            if (path != null && result == RESULT_OK) data?.data?.let { writeOriginal(path,it) }
+            return
+        }
+        if (viewing) return
         if (request != 1 || result != RESULT_OK || data == null) return
         selection = data.clipData?.let { clip -> List(clip.itemCount) { clip.getItemAt(it).uri } }
             ?: listOfNotNull(data.data)
@@ -176,6 +227,8 @@ class MainActivity : Activity() {
         addPhotos()
     }
 
+    // API 29–32 use the legacy callback. Newer systems dispatch gestures in onCreate.
+    @android.annotation.SuppressLint("GestureBackNavigation")
     @Deprecated("Activity back handling")
     override fun onBackPressed() = back()
 

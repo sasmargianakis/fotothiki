@@ -142,6 +142,7 @@ class Summary:
     previews_made: int = 0  # previews this device made and put on the storage
     previews_fetched: int = 0  # previews brought to this device
     previews_removed: int = 0  # previews no photo uses any more, removed from the storage
+    displays_made: int = 0  # edited WebP copies published for mobile viewers
     thumbs_made: int = 0  # thumbnails with edits this device made and put on the storage
     thumbs_fetched: int = 0
     thumbs_removed: int = 0
@@ -310,6 +311,8 @@ class Engine:
         # Thumbnails with edits (#4): ``make_thumb(path, settings bytes, is_preview=...)`` makes one from an
         # original here, or from a preview here; made and brought only while some device keeps previews.
         self.make_thumb = make_thumb
+        self.publish_viewer = False  # enabled by the desktop manager only
+        self.refresh_viewer = False
         self._thumbs_wanted: dict[str, tuple[str, str]] | None = None  # this sync's: name -> (fingerprint, code)
         # Files moved at the same time. Only the bytes move on other threads; every check, every change to the
         # library folder and every write to the database stays on the sync's own thread (``_carry_out``).
@@ -436,6 +439,8 @@ class Engine:
             self._carry_out(self._plan())
         self._write_records()
         self._previews()
+        if self.publish_viewer:
+            self._backfill_viewer()
         self._finish()
         return self.summary
 
@@ -1978,6 +1983,7 @@ class Engine:
                     raise _Left("changed")
                 self._place(temp, target)
             except (_Left, OSError):
+                self.state.invalidate_fingerprint(path)
                 # Restore before the batch is sealed. A newer save keeps the name and the old file stays held.
                 if not os.path.lexists(target):
                     noreplace.move_new(kept, target)
@@ -2703,6 +2709,98 @@ class Engine:
                 continue
             photos.setdefault(content, []).append(path)
         return photos
+
+    def _backfill_viewer(self) -> None:
+        """Publish missing browsing copies independently of legacy preview device declarations.
+
+        Manual sync checks the storage again even if no record changed. Idle background
+        polls can skip the inventory after a completed pass over these same records.
+        """
+        from . import derivatives
+
+        checkpoint = layout.DISPLAYS
+        cursors = json.dumps(self.state.cursors(), sort_keys=True)
+        if not self.refresh_viewer and self.state.get(checkpoint) == cursors:
+            return
+        self.state.put(checkpoint, None)
+        photos = self._photos()
+        if not photos:
+            return
+        from ..library import is_raw
+
+        folders = [layout.THUMBS, layout.DISPLAYS]
+        if any(is_raw(Path(path)) for paths in photos.values() for path in paths):
+            folders.append(layout.PREVIEWS)
+        available = set()
+        for folder in folders:
+            for entry in self.eng.list(folder, recursive=True):
+                self._check_cancel()
+                if not entry.is_dir and entry.size > 0:
+                    available.add(entry.path)
+
+        failed = 0
+        for number, (content, paths) in enumerate(photos.items()):
+            for path in paths:
+                self._check_cancel()
+                try:
+                    disk, source = self._still(path)
+                    if disk.hash != content or source.is_symlink():
+                        continue
+                    data = self._viewer_settings(path)
+                    wanted = derivatives.names(source, content, data)
+                    if all(name in available for name in wanted):
+                        continue
+                    self._report(Progress(PREVIEWING, number, len(photos), path=path, direction=UP))
+                    try:
+                        files = derivatives.generate(source, content, data, available)
+                    except Exception:  # corrupt or unsupported image, leave it for a later pass
+                        failed += 1
+                        continue
+                    if not _matches_hash(source, content):
+                        raise _Left("changed")
+                    for name, payload in files.items():
+                        self._check_cancel()
+                        self._still(path)
+                        if data != self._viewer_settings(path):
+                            raise _Left("changed")
+                        try:
+                            self.eng.put(name, payload, only_if_absent=True)
+                        except AlreadyThere:
+                            # Never overwrite a racing writer, even for an empty object.
+                            entry = self.eng.stat(name)
+                            if entry is None or entry.is_dir or not entry.size:
+                                failed += 1
+                                continue
+                        else:
+                            if name == wanted[0]:
+                                self.summary.thumbs_made += 1
+                            elif name == wanted[1]:
+                                self.summary.displays_made += 1
+                            else:
+                                self.summary.previews_made += 1
+                        available.add(name)
+                except _Left:
+                    continue  # no local original or a concurrent change
+        if failed:
+            self.summary.notes.append(f"Could not make viewing copies for {failed} items.")
+        if self._records_complete and not self.summary.left:
+            self.state.put(checkpoint, cursors)
+
+    def _viewer_settings(self, path: str) -> bytes | None:
+        """Only render edits agreed in the records and still present on disk."""
+        name = _settings_path(path)
+        versions = self.state.current(name)
+        agreed = rec.agreed(versions)
+        if versions and agreed is None:
+            raise _Left("conflicting edits")
+        if agreed is None or agreed.kind == GONE:
+            if os.path.lexists(self._target(name)):
+                raise _Left("new edits")
+            return None
+        data = self._settings_of(path)
+        if data is None or rec.content_hash(data) != agreed.hash:
+            raise _Left("changed edits")
+        return data
 
     def _previews(self) -> None:
         """After the library is in sync: put the previews this device can make on the storage, and bring the

@@ -495,6 +495,12 @@ class State:
     def set_disk_hash(self, path: str, content: str) -> None:
         self._db.execute("UPDATE disk SET hash = ? WHERE path = ?", (content, path))
 
+    def invalidate_fingerprint(self, path: str) -> None:
+        """A concurrent save was detected. Neither timestamp shortcut is safe on the next walk."""
+        with self:
+            self._db.execute("UPDATE base SET racy = 1 WHERE path = ?", (path,))
+            self._db.execute("UPDATE disk SET hash = NULL WHERE path = ?", (path,))
+
     def drop_disk(self, path: str) -> None:
         self._db.execute("DELETE FROM disk WHERE path = ?", (path,))
 

@@ -15,7 +15,7 @@ from . import cloud
 from . import crop as cropmod
 from . import effects, lens
 from . import retouch
-from .decode import load_source
+from .decode import Source, load_source
 from .develop import EditSettings, build_local_model, local_luminance, render, resample
 from .library import is_raw
 from .paths import cache_dir
@@ -125,7 +125,7 @@ def render_edited(path: Path, settings: EditSettings, source=None, px: int = THU
 STORAGE_THUMB_PX = 500  # the thumbnails with edits on the storage (storage-sync.md, "Previews and thumbnails")
 
 
-def _settings_from(data: bytes | None) -> EditSettings:
+def settings_from(data: bytes | None) -> EditSettings:
     """The edits in a settings file's bytes; the defaults for none or an unusable file."""
     import json
 
@@ -139,7 +139,7 @@ def _settings_from(data: bytes | None) -> EditSettings:
 def edits_code(data: bytes | None) -> str:
     """The short code of the edits in a settings file's bytes, the one the storage's thumbnail is named by;
     "" without edits. The same as this computer's own thumbnails use (``settings_token``)."""
-    return settings_token(_settings_from(data))
+    return settings_token(settings_from(data))
 
 
 def storage_thumb(path: Path, settings: bytes | None, *, is_preview: bool = False) -> bytes:
@@ -149,7 +149,12 @@ def storage_thumb(path: Path, settings: bytes | None, *, is_preview: bool = Fals
     from . import preview
 
     source = preview.read(path) if is_preview else load_source(path, half_size=True)
-    image = render_edited(path, _settings_from(settings), source=source, px=STORAGE_THUMB_PX)
+    return encode_thumb(path, settings_from(settings), source)
+
+
+def encode_thumb(path: Path, edits: EditSettings, source: Source) -> bytes:
+    """Encode the existing storage thumbnail using an already decoded source."""
+    image = render_edited(path, edits, source=source, px=STORAGE_THUMB_PX)
     out = io.BytesIO()
     image.save(out, "JPEG", quality=JPEG_QUALITY)
     return out.getvalue()

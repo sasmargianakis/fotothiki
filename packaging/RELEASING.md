@@ -38,7 +38,7 @@ python3 -m venv /tmp/rel && /tmp/rel/bin/pip install build twine
 ```
 
 The wheel carries the code, the icons and `export_presets.json`. It does **not** carry the face models
-(38 MB): people who install from PyPI run `fotothiki --fetch-models` once (downloads into their cache
+(38 MB): people who install the wheel with pip run `fotothiki --fetch-models` once (downloads into their cache
 folder, SHA-256 checked, pinned in `src/fotothiki/core/models.py`). The sdist is an allow-list
 (`MANIFEST.in`): no mockups, notes, docs, gallery-server or build output. Check:
 `tar tzf dist/fotothiki-<version>.tar.gz | less`.
@@ -121,19 +121,9 @@ gh release create v<version> --repo sasmargianakis/fotothiki --title "Fotothiki 
     dist/fotothiki-<version>-py3-none-any.whl dist/fotothiki-<version>.tar.gz dist/SHA256SUMS
 ```
 
-PyPI (the wheel and sdist only; needs the owner's PyPI account and an API token, preferably a
-project-scoped one; try TestPyPI first):
-
-```
-/tmp/rel/bin/twine upload --repository testpypi dist/fotothiki-<version>*     # then check a fresh install
-/tmp/rel/bin/twine upload dist/fotothiki-<version>*                           # username __token__
-```
-
-PyPI never allows replacing a version: a mistake means a new version number.
-
 ## 5. After
 
-- On a clean machine: `pipx install fotothiki`, `fotothiki --version`, `fotothiki --fetch-models`.
+- On a clean machine: `pipx install ./fotothiki-<version>-py3-none-any.whl` (the file from the release), `fotothiki --version`, `fotothiki --fetch-models`.
 - Install the AppImage on the Debian PC and the app on the Mac from the downloaded files and open a
   small test folder.
 - Record the release in `CHANGELOG.md`.

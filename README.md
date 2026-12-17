@@ -20,8 +20,9 @@ every day in a working photography business.
   as a Hetzner Storage Box, with restore from inside the app.
 - **Sync between your computers.** Keep the library on a second computer or an external drive the same,
   with a preview before anything changes.
-- **Sync through your own storage, and a phone app.** Several computers and an Android phone can share one
-  library through an S3, WebDAV or SFTP storage you choose. The phone can keep small previews only.
+- **Sync through your own storage, and a phone app.** Several computers share one library through an S3,
+  WebDAV or SFTP storage you choose. The Android app opens that library and loads photos as you scroll,
+  so a phone with little space can browse a large library.
 - **Client galleries.** Send a link to a gallery on a server you host yourself.
 - **Private.** No account, no subscription, no cloud service. Face recognition runs on your computer.
 
@@ -39,8 +40,6 @@ and WebP.
 ![Sync preview between two computers](docs/images/sync.jpg)
 
 ![Storage sync: changes waiting, the storage and the devices](docs/images/storage.jpg)
-
-![The Android app: folders, an album and the Light sliders](docs/images/phone.jpg)
 
 ## What it does
 
@@ -84,8 +83,11 @@ and WebP.
   or SFTP). It can run by itself, asks when two devices changed the same photo, and keeps what it replaces
   for 30 days. A device can keep everything, chosen folders or previews only. See the
   [Storage sync guide](docs/guide/storage-sync.md).
-- **Android app:** browse, edit with the same Light sliders and Auto, tag, export and share on a phone, alone
-  or joined to the same storage. See [docs/install.md](docs/install.md#android).
+- **Android app:** opens the library your computers keep with Storage sync. Browse its folders, view
+  photos as WebP copies made for the phone, and keep albums offline. The adjustable cache starts at
+  25 GB. Offline albums use separate space. The app starts read-only. Turn on editing to add tags
+  and change Light (the same six sliders and Auto) and Crop (with the same social-media shapes), and the changes reach your computers. Share and
+  export JPEGs, or save an original. See the [Android app guide](docs/guide/phone.md).
 - **Shared galleries:** upload JPEGs of selected photos to a gallery server that you run yourself and send
   clients a link. See [Backup, Sync and Shared galleries](#backup-sync-and-shared-galleries).
 
