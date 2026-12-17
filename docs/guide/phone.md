@@ -48,6 +48,10 @@ also run `ssh-keyscan -p <port> <host> | ssh-keygen -lf -` and use the ED25519 l
 The phone stays with the first library it opens. **Storage connection** (in **Storage**) changes the
 address or login of that library. A different library is refused.
 
+| Connect to storage | Your albums |
+|---|---|
+| ![The SFTP fields of Connect to storage](../images/guide/phone-setup.jpg) | ![Your albums, read only](../images/guide/phone-library.jpg) |
+
 ## Browse
 
 **Your albums** lists the top folders of the library with the number of photos in each, subfolders
@@ -71,6 +75,10 @@ zoomed photo to look around. Tap once to hide or show the buttons.
 
 The buttons are **Original**, **Share**, **Export** and **Offline**. With editing on there are also
 **Edit** and **Tags**.
+
+| An album | A photo |
+|---|---|
+| ![An album's photos in a grid](../images/guide/phone-album.jpg) | ![A photo with Original, Share, Export and Offline](../images/guide/phone-photo.jpg) |
 
 ## Share, export and save the original
 
@@ -119,6 +127,10 @@ Press **Storage** on **Your albums**.
 - **Enable editing** or **Return to read only**, and any tags or edits waiting to be sent.
 - **About and licences** shows the app's version and licences.
 
+| Storage & cache | Cache limit |
+|---|---|
+| ![Storage & cache: the cache, offline copies and editing](../images/guide/phone-storage.jpg) | ![The cache limit choices](../images/guide/phone-cache.jpg) |
+
 ## Turn on editing
 
 In **Storage**, press **Enable editing**, then **Enable**. Tags and edits you save are then sent to the
@@ -148,12 +160,17 @@ the photo to see it without edits.
 **Crop** opens the frame:
 
 - Drag a corner to resize the frame or its middle to move it.
-- **Shape** offers the same shapes as on a computer: Free, Original, and the Facebook, Instagram and
-  TikTok shapes, such as Instagram Portrait 4 : 5 or a 9 : 16 story.
+- The shape button shows the current shape, **Original** at first. It opens **Crop shape**, with the
+  same shapes as on a computer: Free, Original, and the Facebook, Instagram and TikTok shapes, such as
+  Instagram Portrait 4 : 5 or a 9 : 16 story.
 - **Straighten** turns the photo by up to 45 degrees either way.
 - **Rotate left** and **Rotate right** turn it by a quarter. **Reset** undoes the crop, straightening
   and rotation.
 - **Apply** goes back to Light. Back leaves Crop without keeping the changes.
+
+| Light | Crop | Crop shape |
+|---|---|---|
+| ![Light after Auto](../images/guide/phone-edit.jpg) | ![Crop with Instagram Portrait 4 : 5](../images/guide/phone-crop.jpg) | ![The crop shapes](../images/guide/phone-shapes.jpg) |
 
 **Share** in the editor sends a JPEG of the photo as it looks now, up to 2048 pixels on the long side,
 without saving the edit or waiting for a sync. The copy is also saved in `Pictures/Exports`.

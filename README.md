@@ -41,6 +41,8 @@ and WebP.
 
 ![Storage sync: changes waiting, the storage and the devices](docs/images/storage.jpg)
 
+![The Android app: an album, the Light sliders and Crop with Instagram Portrait 4 : 5](docs/images/phone.jpg)
+
 ## What it does
 
 - **Browse:** map any local folder, walk its subfolders in a tree, star favourites, search by file name,
