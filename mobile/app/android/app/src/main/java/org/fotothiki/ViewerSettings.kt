@@ -44,6 +44,7 @@ internal fun MainActivity.viewerSettings() {
         body.removeAllViews()
         val limit = info.getLong("limit")
         val wifi = info.getBoolean("wifi")
+        button("Camera uploads") { cameraPage() }
         editingControls(info.getJSONArray("pending").strings())
         if (info.getInt("drafts") > 0) {
             hint("Pending edits · " + info.getInt("drafts") + " · " + sizeText(info.getLong("draft_bytes")) +
@@ -96,6 +97,7 @@ internal fun MainActivity.viewerSettings() {
             }.show()
         }
         button("About and licences") { about() }
+        hint("Fotothiki $version".trim())
         button("Storage connection",bottom) {
             work({ viewer.callAttr("editing",false) }) { viewerEditing = false; viewerSetup(saved = true) }
         }

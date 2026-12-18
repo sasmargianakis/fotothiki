@@ -767,6 +767,29 @@ For the screens (2026-12-12):
   libraries), and a kill at every storage call loses nothing. Every connector may be used from several threads
   (`storage/base.py`); the test storage runs its hooks outside its lock so a hook can run another device's sync.
 
+- **Browsing copies several photos at a time** (2026-12-17, issue #25; `Engine._backfill_together`,
+  `tests/test_storagesync_backfill_parallel.py`): the desktop renders the thumbnails, WebP display copies and RAW
+  PNGs of up to `preview_workers` photos at once (half the cores, at most four, one per 4 GB of memory: a 24 MP
+  photo takes about 450 MB while it renders) while earlier ones go up on `preview_uploads` workers (eight on the
+  desktop: the copies are small, and at 52 ms a request eight go twice as fast as four; the engine's own default is
+  as many as `transfers`). Each photo takes the same steps as one at a
+  time, in the same order: the paths of one fingerprint one after the other (they share names, so nothing is
+  rendered twice), the copies of one path one after the other, each looked at again on the sync's thread right
+  before its create-only upload starts on a free worker. Workers only render (no database, no storage) or upload;
+  the checks, the summary and what is known to be there stay on the sync's thread. At most eight rendered
+  photos (twice the uploads, if more) and about 64 MB of their copies wait for an upload. Measured on a 256-photo
+  synthetic library over SFTP with a 52 ms round trip: 1,914 photos an hour one at a time, 16,799 with four
+  renders and eight uploads (`PHASES-25.md`). Pause and errors start
+  nothing new: running uploads end and count, running renders end and are dropped, and the next sync sends only
+  what is missing. One worker and one upload is the old loop on the sync's thread; `FOTOTHIKI_PREVIEW_WORKERS=1`
+  asks for that on the desktop. The result is the same files, byte for byte, and the same counts as one at a time.
+  The owner's choice in Storage sync settings, "Copies for the phone: Quickly · up to N photos at a time / Gently ·
+  one photo at a time" (`gentle_previews` in this computer's `storage.json`, approved from
+  `mockups/preview-speed.html`), lowers the renders to one through `Engine.preview_limit`. That is read before
+  each render starts, so a change applies during a sync. Uploads stay at eight: they cost the network, not the
+  processor (7,061 photos an hour at 52 ms, about one core and 600 MB). The choice is not shown on "Previews
+  only", which makes no copies, or where N is 1.
+
 - **A folder moved to two places asks once** (2026-12-13): the photos of one folder that two devices moved to
   the same two places are one question ("12 photos moved to two places", on the same card, "Keep them in …");
   its answer is given to each photo (`storagesync._one_per_folder`). The engine still keeps one question per

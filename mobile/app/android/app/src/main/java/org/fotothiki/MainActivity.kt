@@ -16,7 +16,7 @@ import org.json.JSONArray
 import java.io.File
 import java.util.concurrent.Executors
 
-private val worker = Executors.newSingleThreadExecutor()
+internal val worker = Executors.newSingleThreadExecutor()
 const val COULD_NOT_FINISH = "Could not finish. Check the photo and available space."
 const val REMOVAL_WARNING = "Removing the app removes photos and edits kept only in it."
 private const val white = 0xffe6e6e6.toInt()
@@ -45,8 +45,12 @@ class MainActivity : Activity() {
     }
     lateinit var viewer: PyObject
     var viewerEditing = false
+    internal val version by lazy {
+        runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
+    }
     private var viewing = false
     var pendingOriginal: String? = null
+    internal var cameraRequest: String? = null
     lateinit var root: LinearLayout
     lateinit var body: LinearLayout
     lateinit var top: LinearLayout
@@ -187,6 +191,7 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(request: Int, permissions: Array<String>, results: IntArray) {
         super.onRequestPermissionsResult(request, permissions, results)
+        if (request == CAMERA_ACCESS) cameraPermissionResult()
         if (request == ACCESS_REQUEST) onResume()
     }
 
@@ -213,6 +218,14 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
         super.onActivityResult(request, result, data)
+        if (viewing && request == CAMERA_PICK) {
+            if (result == RESULT_OK && data != null) {
+                val picked = data.clipData?.let { clip -> List(clip.itemCount) { clip.getItemAt(it).uri } }
+                    ?: listOfNotNull(data.data)
+                if (picked.isNotEmpty()) cameraRun(picked.distinct())
+            }
+            return
+        }
         if (viewing && request == ORIGINAL_REQUEST) {
             val path = pendingOriginal
             pendingOriginal = null

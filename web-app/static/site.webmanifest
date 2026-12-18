@@ -1,0 +1,13 @@
+{
+  "name":"Fotothiki",
+  "short_name":"Fotothiki",
+  "start_url":"/",
+  "scope":"/",
+  "display":"standalone",
+  "theme_color":"#161819",
+  "background_color":"#161819",
+  "icons":[
+    {"src":"/static/icon-256.png","sizes":"256x256","type":"image/png"},
+    {"src":"/static/icon-512.png","sizes":"512x512","type":"image/png"}
+  ]
+}

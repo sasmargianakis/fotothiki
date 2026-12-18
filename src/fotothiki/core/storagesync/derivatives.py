@@ -26,7 +26,7 @@ def names(path: Path, fingerprint: str, settings: bytes | None) -> tuple[str, ..
 
 
 def generate(path: Path, fingerprint: str, settings: bytes | None,
-             available: Set[str] = frozenset()) -> dict[str, bytes]:
+             available: Set[str] = frozenset(), *, encode_display=None) -> dict[str, bytes]:
     """Render only missing files, sharing one decoded source across the requested sizes."""
     thumb, display, *raw = names(path, fingerprint, settings)
     missing = {thumb, display, *raw} - available
@@ -44,9 +44,12 @@ def generate(path: Path, fingerprint: str, settings: bytes | None,
         source = decode.load_source(path, allow_preview=False)
     if display in missing:
         image = thumbnails.render_edited(path, edits, source=source, px=DISPLAY_PX)
-        out = io.BytesIO()
-        image.save(out, "WEBP", quality=WEBP_QUALITY)
-        result[display] = out.getvalue()
+        if encode_display is not None:
+            result[display] = encode_display(image)
+        else:
+            out = io.BytesIO()
+            image.save(out, "WEBP", quality=WEBP_QUALITY)
+            result[display] = out.getvalue()
     if raw and raw[0] in missing:
         result[raw[0]] = preview.from_source(source)
     return result

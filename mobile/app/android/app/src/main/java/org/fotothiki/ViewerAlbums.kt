@@ -30,7 +30,10 @@ private class FolderMark(val host: MainActivity) : View(host) {
     }
 }
 
-internal class AlbumBrowser(val host: MainActivity, val path: String) {
+internal class AlbumBrowser(val host: MainActivity, val path: String, private val section: String = "Folders") {
+    private val grouped = section != "Folders"
+    private val index = grouped && path.isEmpty()
+    private fun title(item: AlbumItem) = if (index) item.path else item.name
     private var byDate = host.prefs.getBoolean("viewerDate", false)
     private var all = emptyList<AlbumItem>()
     private var shown = emptyList<AlbumItem>()
@@ -43,7 +46,7 @@ internal class AlbumBrowser(val host: MainActivity, val path: String) {
     private val selected = linkedSetOf<String>()
     private var connection = if (host.viewerEditing) "Editing on" else "Read only"
     private lateinit var connectionLabel: TextView
-    private val scrollKey = "viewerScroll:$path"
+    private val scrollKey = "viewerScroll:$section:$path"
 
     private fun remember() {
         if (query.isBlank() && list.childCount > 0) {
@@ -115,29 +118,52 @@ internal class AlbumBrowser(val host: MainActivity, val path: String) {
     }
 
     fun show(refresh: Boolean = false): Unit = with(host) {
-        page(if (path.isEmpty()) "Your albums" else path.substringAfterLast('/'), {
+        page(when {
+            index -> section
+            grouped -> path
+            path.isEmpty() -> "Your albums"
+            else -> path.substringAfterLast('/')
+        }, {
             if (selected.isNotEmpty()) { selected.clear(); toolbar(); filter() }
             else {
                 remember()
-                if (path.isEmpty()) finish() else AlbumBrowser(host, path.substringBeforeLast('/', "")).show()
+                when {
+                    index -> viewerHome()
+                    grouped -> AlbumBrowser(host, "", section).show()
+                    path.isEmpty() -> finish()
+                    else -> AlbumBrowser(host, path.substringBeforeLast('/', "")).show()
+                }
             }
         })
         if (path.isEmpty()) top.removeViewAt(0)
         images.reset()
         val sort = button(if (byDate) "Date ↓" else "Name ↑", top) {
             prefs.edit().putBoolean("viewerDate", !byDate).apply()
-            AlbumBrowser(host, path).show()
+            AlbumBrowser(host, path, section).show()
         }
         sort.contentDescription = "Sort by " + if (byDate) "name" else "file date"
+        if (index) sort.visibility = View.GONE
         if (path.isEmpty()) button("Storage", top) { viewerSettings() }
-        else button("Offline", top) { remember(); viewerBulk(path) { show() } }
+        else if (!grouped) button("Offline", top) { remember(); viewerBulk(path) { show() } }
         val pane = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
         root.removeViewAt(1)
         root.addView(pane, 1, LinearLayout.LayoutParams(-1,0,1f))
         val tools = panel(pane)
         tools.setPadding(dp(12),0,dp(12),0)
+        if (path.isEmpty()) {
+            val tabs = panel(tools, true)
+            for (tab in listOf("Folders", "Tags", "People")) {
+                button(tab, tabs, section == tab) {
+                    if (tab != section) {
+                        remember()
+                        images.reset()
+                        AlbumBrowser(host, "", tab).show()
+                    }
+                }
+            }
+        }
         val search = EditText(host).apply {
-            hint = "Search this folder"
+            hint = if (index) "Search " + section.lowercase() else if (grouped) "Search photos" else "Search this folder"
             setSingleLine()
             textSize = 15f
             isSaveEnabled = false
@@ -196,7 +222,9 @@ internal class AlbumBrowser(val host: MainActivity, val path: String) {
         if (all.isEmpty()) status.text = "Loading…"
         toolbar()
         fun read() = work({
-            val rows = JSONArray(viewer.callAttr("browse", path, byDate).toString())
+            val data = if (grouped) viewer.callAttr("browse_group", section, path, byDate)
+                else viewer.callAttr("browse", path, byDate)
+            val rows = JSONArray(data.toString())
             List(rows.length()) { i ->
                 val row = rows.getJSONArray(i)
                 AlbumItem(row.getString(0), row.getInt(1))
@@ -222,11 +250,15 @@ internal class AlbumBrowser(val host: MainActivity, val path: String) {
     }
 
     private fun filter() {
-        shown = all.filter { it.name.contains(query.trim(), ignoreCase = true) }
+        shown = all.filter { title(it).contains(query.trim(), ignoreCase = true) }
         status.text = when {
+            shown.isEmpty() && grouped && query.isBlank() -> if (index) "No synced " + section.lowercase() else "No photos"
             shown.isEmpty() -> if (query.isBlank()) "Empty folder" else "No matches"
+            index && shown.size == 1 -> if (section == "Tags") "1 tag" else "1 person"
+            index -> "${shown.size} " + section.lowercase()
             else -> shown.sumOf { if (it.folder) it.count else 1 }.photos()
         }
+        if (path.isEmpty() && host.packageName.endsWith(".dev")) status.append("  ·  Fotothiki ${host.version}")
         folders = shown.takeWhile { it.folder }.size
         images.reset()
         (list.adapter as Rows).notifyDataSetChanged()
@@ -274,10 +306,10 @@ internal class AlbumBrowser(val host: MainActivity, val path: String) {
                 setPadding(dp(14),0,0,0)
             }
             row.addView(text, LinearLayout.LayoutParams(0,-2,1f))
-            label(item.name, text, 16).apply { setSingleLine() }
+            label(title(item), text, 16).apply { setSingleLine() }
             if (item.folder) {
                 hint(item.count.photos(), text)
-                row.setOnClickListener { remember(); images.reset(); AlbumBrowser(host, item.path).show() }
+                row.setOnClickListener { remember(); images.reset(); AlbumBrowser(host, item.path, section).show() }
             } else if (item.conflict) hint("Conflicting versions",text)
             row
         }

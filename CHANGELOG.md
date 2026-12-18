@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.3.0 (2026-12-18)
+
+### Android
+
+- **Tags and People**: two new tabs beside Folders list the library's tags and the people named on a
+  computer. Tap one to see its photos from every folder. Both work offline.
+- **Export sizes**: the desktop's social media sizes, crop to fill or a border, JPEG or WebP, for one photo
+  or a selection. Cached previews can be exported without a connection.
+- **Camera uploads**: send photos from the phone's camera folder to the library, one way. Start a scan
+  yourself, choose photos, or turn on the automatic scan (off by default, with Wi-Fi only on). Nothing is
+  ever deleted from the phone.
+- The app shows its version at the bottom of Storage & cache and of Connect to storage.
+
+### Desktop
+
+- Storage sync makes and sends the copies for phones several photos at a time, which shortens the first
+  upload of a large library. **Copies for the phone** in the Storage sync settings switches between Quickly
+  and Gently.
+- Share can hand a new gallery to your own web app, when you run one. Photos must already be on the storage.
+
+### Web app (optional)
+
+- A private web app that you host yourself: browse folders, tags and people in any browser, edit Light and
+  Crop, export, and publish or revoke shared galleries. It reads the same storage as the other devices and
+  never changes or deletes originals. See `web-app/OPERATIONS.md`.
+
 ## 2.2.0 (2026-12-17)
 
 > **Before upgrading Android from 2.1.0** — The new app requires connected storage.

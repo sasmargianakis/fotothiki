@@ -942,7 +942,8 @@ class StorageHeldDialog(_StorageDialog):
 # ---------------------------------------------------------------------------------------------
 class StorageSettingsDialog(_StorageDialog):
     """"Storage sync settings". The values are handed to the manager when "Done" is pressed, not while typing; closing
-    the window any other way changes nothing. The four links open other windows: this dialog only says so."""
+    the window any other way changes nothing. The four links open other windows: this dialog only says so.
+    "Copies for the phone" shows only on a computer that makes them (not "Previews only") several at a time."""
 
     loginRequested = Signal()
     testRequested = Signal()
@@ -963,6 +964,22 @@ class StorageSettingsDialog(_StorageDialog):
         box.addWidget(self.auto_choice)
         box.addWidget(self.manual_choice)
         self._pick(bool(cfg.automatic))
+
+        self.gentle = bool(cfg.gentle_previews)
+        self.quick_choice = self.gentle_choice = None
+        most = storage.most_preview_renders()
+        if most > 1 and not (cfg.keep_previews and cfg.previews_only):
+            self.quick_choice = _Choice("Quickly", f" · up to {most} photos at a time",
+                                        "uses more of the processor; the fan may spin up while copies are made")
+            self.gentle_choice = _Choice("Gently", " · one photo at a time",
+                                         "slower, and leaves the computer free for other work")
+            box.addSpacing(6)
+            box.addWidget(_field_label("Copies for the phone"))
+            for choice, gentle in ((self.quick_choice, False), (self.gentle_choice, True)):
+                choice.detail.setWordWrap(True)
+                choice.clicked.connect(lambda gentle=gentle: self._pick_speed(gentle))
+                box.addWidget(choice)
+            self._pick_speed(self.gentle)
 
         self.limit = QSpinBox()
         self.limit.setObjectName("limit")
@@ -1074,11 +1091,18 @@ class StorageSettingsDialog(_StorageDialog):
         self.auto_choice.set_picked(automatic)
         self.manual_choice.set_picked(not automatic)
 
+    def _pick_speed(self, gentle: bool) -> None:
+        self.gentle = gentle
+        self.quick_choice.set_picked(not gentle)
+        self.gentle_choice.set_picked(gentle)
+
     def apply(self) -> None:
         """Hand the changed values to the manager."""
         cfg = self._storage.config  # type: ignore[attr-defined]
         if self.automatic != cfg.automatic:
             self._storage.set_automatic(self.automatic)  # type: ignore[attr-defined]
+        if self.gentle != cfg.gentle_previews:
+            self._storage.set_gentle_previews(self.gentle)  # type: ignore[attr-defined]
         if self.limit.value() != cfg.delete_limit:
             self._storage.set_delete_limit(self.limit.value())  # type: ignore[attr-defined]
         if self.days.value() != cfg.hold_days:

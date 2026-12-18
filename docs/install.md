@@ -156,14 +156,16 @@ To check the file before installing, compare it with `SHA256SUMS`, or check its 
 `apksigner verify --print-certs`. The certificate's SHA-256 fingerprint is
 `01:F1:58:A1:FA:CE:E0:6A:0E:3D:E6:61:0A:0D:85:6B:E7:E0:00:BB:54:E3:6E:EF:44:88:85:3E:C7:6C:13:F9`.
 
-A newer version installs over the older one and keeps the connection, offline copies and pending changes.
+A newer version installs over the older one and keeps the connection, offline copies, pending changes and
+the camera upload settings and records.
 
 **Upgrading from 2.1.0:** version 2.2.0 no longer opens the phone-only library or runs the old phone sync.
 Let 2.1.0 finish syncing and copy off photos that exist only on the phone before you upgrade. See
 [Upgrading from 2.1.0](guide/phone.md#upgrading-from-210).
 
 To remove the app, uninstall it in Android's settings. That removes the saved login, the cache, offline
-copies and any tags or edits not yet sent. JPEGs in `Pictures/Exports` and the library on the storage stay.
+copies, any tags or edits not yet sent and the record of camera uploads. Copies in `Pictures/Exports`, the
+phone's camera photos and the library on the storage stay.
 
 ## Optional tools
 

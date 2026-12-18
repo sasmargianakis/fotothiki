@@ -1,4 +1,4 @@
-# System libraries inside the Linux AppImage (Fotothiki 2.0.0, 2.1.0 and 2.2.0, x86_64)
+# System libraries inside the Linux AppImage (Fotothiki 2.0.0 to 2.3.0, x86_64)
 
 The release AppImage is built in an Ubuntu 22.04 container (`packaging/linux/build_in_container.sh`). PyInstaller
 copies these libraries from that system into the bundle, unmodified. Each package's copyright file is next to

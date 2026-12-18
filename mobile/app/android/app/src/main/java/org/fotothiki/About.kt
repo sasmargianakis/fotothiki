@@ -47,7 +47,6 @@ private fun MainActivity.open(url: String) {
 
 fun MainActivity.about() {
     page("About and licences", { if (sync.real) viewerSettings() else settings() })
-    val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
     heading("Fotothiki $version".trim())
     label("© 2026 Stylianos Asmargianakis, Guru-host")
     hint("Free software under the GNU General Public License, version 3 or later. It comes with no warranty.")

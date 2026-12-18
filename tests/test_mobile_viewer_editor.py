@@ -364,3 +364,20 @@ def test_legacy_jpeg_draft_and_pinned_copy(editor_library):
     s.remove("photo:x.jpg")
     assert not s.image("x.jpg", "display")
     s.close()
+
+
+def test_export_presets_and_offline(editor_library):
+    start, store, _ = editor_library
+    s = start()
+    before = store.snapshot()
+    assert ["instagram-square", "Instagram / Square", True] in json.loads(s.export_options())
+    with pytest.raises(FileNotFoundError):
+        s.export("x.jpg", cached=True)
+    s.image("x.jpg", "display")
+    s.reader = None
+    square = Image.open(io.BytesIO(s.export("x.jpg", "instagram-square", True, True, True)))
+    assert square.format == "WEBP" and square.size == (1080, 1080)
+    assert max(square.getpixel((0, 0))) < 10
+    assert Image.open(io.BytesIO(s.export("x.jpg", cached=True))).size == (1200, 800)
+    assert store.snapshot() == before
+    s.close()

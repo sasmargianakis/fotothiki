@@ -22,7 +22,7 @@ every day in a working photography business.
   with a preview before anything changes.
 - **Sync through your own storage, and a phone app.** Several computers share one library through an S3,
   WebDAV or SFTP storage you choose. The Android app opens that library and loads photos as you scroll,
-  so a phone with little space can browse a large library.
+  so a phone with little space can browse a large library, and it uploads the photos you take.
 - **Client galleries.** Send a link to a gallery on a server you host yourself.
 - **Private.** No account, no subscription, no cloud service. Face recognition runs on your computer.
 
@@ -42,6 +42,8 @@ and WebP.
 ![Storage sync: changes waiting, the storage and the devices](docs/images/storage.jpg)
 
 ![The Android app: an album, the Light sliders and Crop with Instagram Portrait 4 : 5](docs/images/phone.jpg)
+
+![The optional web app in a browser: the photos of a folder](docs/images/web-app.jpg)
 
 ## What it does
 
@@ -85,11 +87,19 @@ and WebP.
   or SFTP). It can run by itself, asks when two devices changed the same photo, and keeps what it replaces
   for 30 days. A device can keep everything, chosen folders or previews only. See the
   [Storage sync guide](docs/guide/storage-sync.md).
-- **Android app:** opens the library your computers keep with Storage sync. Browse its folders, view
-  photos as WebP copies made for the phone, and keep albums offline. The adjustable cache starts at
-  25 GB. Offline albums use separate space. The app starts read-only. Turn on editing to add tags
-  and change Light (the same six sliders and Auto) and Crop (with the same social-media shapes), and the changes reach your computers. Share and
-  export JPEGs, or save an original. See the [Android app guide](docs/guide/phone.md).
+- **Android app:** opens the library your computers keep with Storage sync. Browse it by folder, tag or
+  person, view photos as WebP copies made for the phone, and keep albums offline. The adjustable cache
+  starts at 25 GB. Offline albums use separate space. Share, save an original, or export with the
+  computer's size presets as JPEG or WebP, cropped to the shape or with a border, from the original or,
+  without a connection, from the copy on the phone. **Camera uploads** send the phone's photos into a
+  folder per day in the library, one way, each one read back and checked; by hand, or automatically once
+  you turn that on. The app starts read-only. Turn on editing to add tags and change Light (the same six
+  sliders and Auto) and Crop (with the same social-media shapes), and the changes reach your computers.
+  Faces are found and named on a computer; the phone shows the people named there. See the
+  [Android app guide](docs/guide/phone.md).
+- **Web app (optional):** run it on your own server to open the same library in any browser, also on an iPhone or
+  iPad: browse folders, tags and people, edit Light and Crop, export and share galleries. See the
+  [Web app guide](docs/guide/web-app.md).
 - **Shared galleries:** upload JPEGs of selected photos to a gallery server that you run yourself and send
   clients a link. See [Backup, Sync and Shared galleries](#backup-sync-and-shared-galleries).
 

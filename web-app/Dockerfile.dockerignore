@@ -1,0 +1,9 @@
+**
+!web-app/*.py
+!web-app/requirements.txt
+!web-app/static/**
+!src/fotothiki/__init__.py
+!src/fotothiki/core/**
+!src/fotothiki/data/**
+!mobile/app/android/app/src/main/python/phone_*.py
+**/__pycache__

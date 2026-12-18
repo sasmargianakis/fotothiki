@@ -659,3 +659,20 @@ def test_change_server_asks_for_the_connect_dialog(qapp, env, monkeypatch):
     monkeypatch.setattr(window, "show_connect_dialog", lambda: calls.append(1) or False)
     page.change_button.click()
     assert calls == [1]
+
+
+def test_web_choice(qapp, env, monkeypatch):
+    from fotothiki.ui import web_share
+    from PySide6.QtWidgets import QMessageBox
+    window, manager, paths = env
+    monkeypatch.setattr(web_share, "connection", lambda: "configured")
+    monkeypatch.setattr(web_share.web_share, "submit", lambda config, request: ("accepted", 0))
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: None)
+    window._state.set_selection(paths)
+    dialog = window.make_share_dialog()
+    dialog.show()
+    assert dialog.sender_choice.isVisible() and dialog.sender_choice.currentIndex() == 0
+    dialog.sender_choice.setCurrentIndex(1)
+    dialog.start_share()
+    wait_until(qapp, lambda: not dialog.isVisible())
+    assert manager.job_state == IDLE

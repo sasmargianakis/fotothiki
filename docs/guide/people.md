@@ -43,6 +43,10 @@ the probable ones still to check. Click a person:
 You can move, export, share or delete these photos just as in a folder. Right-click a person in the list to
 **Rename…** them or **Remove this name…** from every photo.
 
+The names reach your other devices with the photos. The **People** tab of the
+[Android app](phone.md#tags-and-people) lists the people named or confirmed here, with their photos; faces
+are found and named only on a computer.
+
 ## Look at the whole library
 
 To find people in photos you have not opened, press **Start** at the bottom of the People tab. Fotothiki

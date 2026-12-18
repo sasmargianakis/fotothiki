@@ -27,9 +27,9 @@ app only takes updates signed with the same key.
 
 The user's side is in `docs/guide/phone.md`.
 
-Normal startup opens an existing desktop storage library. The viewer stays read-only
-until you enable editing in **Storage**. It does not join the old two-way folder sync,
-scan a phone folder for changes or register a device that needs a PNG for every photo.
+Normal startup opens an existing desktop storage library. Editing starts disabled.
+**Storage → Camera uploads** is an independent one-way importer. Automatic scanning is opt-in.
+It does not join the old two-way sync or request a PNG for every photo.
 The previous local library, credentials and pending legacy sync work stay on the phone.
 Resolve any outstanding legacy work with the previous version before upgrading.
 
@@ -41,9 +41,15 @@ Resolve any outstanding legacy work with the previous version before upgrading.
    the trusted host fingerprint separately. Browse folders and use **Refresh** to
    retrieve changes. The catalogue uses file dates.
 3. Tap a photo, swipe between photos, pinch to zoom or tap to hide the controls.
-   **Original** saves a verified copy through Android's file picker. **Export** uses
-   the original to render a full-size edited JPEG. **Share** saves a viewing-size
-   JPEG in Pictures/Exports and opens Android's share sheet. Long-press for a batch.
+   **Original** saves a verified copy through Android's file picker. **Export** offers
+   the desktop's shipped presets (`core/presets.default_presets`), crop to fill or a
+   black border for exact sizes, JPEG 95 or WebP 75, and a source: the original,
+   rendered with `core/export.render_photo`, or **Cached preview**, the display WebP
+   already on the phone, with no network access (`phone_viewer.Session.export`).
+   **Share** saves a viewing-size JPEG in Pictures/Exports and opens Android's share
+   sheet. Long-press for a batch. **Folders**, **Tags** and **People** on the albums
+   page read the saved catalogue (`phone_tags.Tags.groups`); People lists named,
+   not hidden, faces from desktop sidecars. Nothing detects or names faces here.
 4. **Offline** saves thumbnails and viewing copies outside the automatic cache.
    Keep the default 25 GB cache budget or change it in **Storage**. Wi-Fi only
    applies to bulk offline downloads. Android can also shrink the cache.
@@ -60,6 +66,16 @@ Resolve any outstanding legacy work with the previous version before upgrading.
    A conflict keeps a local pending copy. There is no automatic conflict resolution.
    Never uninstall or clear app data while changes are pending. Uninstalling removes
    private offline copies, drafts and any legacy private library.
+
+7. **Storage → Camera uploads** (`CameraPage.kt`, `CameraUploads.kt`, `CameraJob.kt`,
+   `phone_camera.py`) imports `DCIM/Camera` or picked files one way into
+   `Mobile/dd-mm-YYYY`. Writes are create-only (`only_if_absent`); every original and
+   its record are read back and checked by SHA-256. Receipts in the private viewer
+   database skip known MediaStore rows and content already imported or in the library.
+   Automatic scanning is a persisted `JobScheduler` job (id 1801, 15 minutes, Wi-Fi
+   and charging constraints), off until the user enables it. Nothing deletes camera
+   files or storage files. HEIC and other formats the library doesn't read count as
+   failed.
 
 Legacy preview consumers can still request full PNG backfill. Check those registrations
 and storage capacity before any large library rollout. Do not remove legacy previews
@@ -86,6 +102,8 @@ devices and remote actions are simulations, and nothing persists. A release buil
 
 ## Checks
 After the first build run `mobile/app/check_bridge.sh` to check exclusions, join space and the fake freeing result on the JVM.
+`mobile/app/build.sh lintDebug` writes Android lint's report to
+`android/app/build/reports/lint-results-debug.txt`.
 
 Run `.venv/bin/python mobile/app/check_phone.py` from the checkout for the generated-photo adapter
 test. It uses a temporary library and checks exports with and without GPS, collision handling,

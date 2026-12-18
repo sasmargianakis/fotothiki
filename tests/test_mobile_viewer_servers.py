@@ -132,3 +132,25 @@ def test_edit_round_trip(module, storage, tmp_path, monkeypatch):
     assert Image.open(s.image(photo, "display")).size == (1200, 800)
     assert s.drafts.pending() == [photo]
     s.close()
+
+
+def test_camera_upload_backend(module, storage, tmp_path, monkeypatch):
+    from phone_camera import Uploads
+    from datetime import datetime
+
+    pc = Device(tmp_path, "desktop", storage).join()
+    monkeypatch.setattr(module, "_open", lambda draft: storage)
+    viewer = module.Session(tmp_path, lambda library: ViewerCache(tmp_path / "cache", tmp_path, library))
+    viewer.connect("{}")
+    source = tmp_path / "phone.jpg"
+    source.write_bytes(jpeg())
+    taken = datetime(2026, 12, 17, 15).timestamp()
+    assert Uploads(viewer).upload(source, source.name, taken) == "verified"
+    viewer.connect()
+    target = "Mobile/17-12-2026/phone.jpg"
+    viewer.browse("Mobile/17-12-2026")
+    assert Path(viewer.image(target, "display")).read_bytes()[8:12] == b"WEBP"
+    assert Path(viewer.image(target)).read_bytes().startswith(b"\xff\xd8")
+    pc.sync()
+    assert pc.files()[target] == source.read_bytes()
+    viewer.close()

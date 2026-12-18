@@ -37,4 +37,7 @@ A progress bar shows while the files are written. Then **Show in file manager** 
 
 **Edit presets…** in the dialog opens the file with the size presets, so you can add your own sizes.
 
+The [Android app](phone.md#export) exports with the sizes the app comes with, as JPEG or WebP, also without
+a connection, from the copies kept on the phone.
+
 Next: [Import from a camera card](import.md).

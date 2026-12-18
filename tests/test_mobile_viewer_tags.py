@@ -110,3 +110,33 @@ def test_stale_tags(library, action):
     assert s.sync_tags() == 1
     assert store.snapshot() == before
     s.close()
+
+
+def test_group_navigation_offline_and_refresh(library):
+    pc, store, start = library
+    face = {"box": [0.1, 0.1, 0.3, 0.3], "name": "Alex"}
+    pc.write("B/x.jpg", b"third")
+    pc.sidecar("B/x.jpg", tags=["ONE", "Sea/sky"], faces=[
+        face, dict(face, name="ALEX"), dict(face, hidden=True, name="Hidden"), {"not": ["Other"]}])
+    pc.sync()
+    s = start()
+    s.connect("{}")
+    s.close()
+    s = start()
+    before = store.snapshot()
+    assert json.loads(s.browse_group("Tags", "")) == [["one", 2], ["Sea/sky", 1]]
+    assert json.loads(s.browse_group("People", "")) == [["Alex", 1]]
+    assert json.loads(s.browse_group("People", "alex")) == [["B/x.jpg", -1]]
+    assert list(s.photos) == ["B/x.jpg"]
+    assert json.loads(s.browse_group("Tags", "ONE")) == [["A/x.jpg", -1], ["B/x.jpg", -1]]
+    s.editing(True)
+    s.save_tags(X, '["Two"]', '["one"]')
+    assert json.loads(s.browse_group("Tags", "two")) == [["A/x.jpg", -1]]
+    assert json.loads(s.browse_group("Tags", "one")) == [["B/x.jpg", -1]]
+    assert store.snapshot() == before
+    pc.sidecar("B/x.jpg", tags=["Holiday"])
+    pc.sync()
+    s.connect("{}")
+    assert json.loads(s.browse_group("People", "Alex")) == []
+    assert json.loads(s.browse_group("Tags", "Holiday", True)) == [["B/x.jpg", -1]]
+    s.close()

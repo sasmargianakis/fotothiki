@@ -40,7 +40,7 @@ Items marked "not verified" were not checked against the actual 2.0.0 artifact.
 
 | Component | Version | Licence (SPDX) | Copyright line | Licence text in `licenses/` | Upstream |
 |---|---|---|---|---|---|
-| Fotothiki (this project) | 2.2.0 | GPL-3.0-or-later | Copyright (C) 2026 Stylianos Asmargianakis, Guru-host | `LICENSE` (top level) | this repository |
+| Fotothiki (this project) | 2.3.0 | GPL-3.0-or-later | Copyright (C) 2026 Stylianos Asmargianakis, Guru-host | `LICENSE` (top level) | this repository |
 | PySide6-Essentials (Qt for Python) and shiboken6 | 6.12.1 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only (also offered commercially) | Copyright (C) The Qt Company Ltd. | `LGPL-3.0.txt`, `../LICENSE` (GPL-3.0) | https://code.qt.io/cgit/pyside/pyside-setup.git (tag v6.12.1) |
 | Qt (the shared libraries inside PySide6: Core, DBus, Gui, Network, OpenGL, OpenGLWidgets, Svg, Widgets, plus plugins) | 6.12.1 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only (also offered commercially) | Copyright (C) The Qt Company Ltd. and others | `LGPL-3.0.txt`, `../LICENSE` | https://download.qt.io/official_releases/qt/6.12/6.12.1/ |
 | numpy (with OpenBLAS, LAPACK, pocketfft, Highway, x86-simd-sort, SVML, libdivide and others) | 2.5.5 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | Copyright (c) 2005-2025, NumPy Developers; others in the files | `numpy/` (all of the wheel's licence files, same layout) | https://numpy.org |
@@ -566,10 +566,10 @@ covers them.
 - udisksctl (udisks2) and gio (GLib) for mounting and ejecting drives
 - the operating system's file manager, Trash and keyring services
 
-## Android app (2.2.0)
+## Android app (2.3.0)
 
-The APK `Fotothiki-2.2.0-android-arm64.apk` is built with Chaquopy from `mobile/app/` and carries Fotothiki's
-own `core/` code, a Python runtime and the packages below. The versions are those the 2.2.0 release build
+The APK `Fotothiki-2.3.0-android-arm64.apk` is built with Chaquopy from `mobile/app/` and carries Fotothiki's
+own `core/` code, a Python runtime and the packages below. The versions are those the 2.3.0 release build
 installed (read from its package metadata). The licences are those the upstream projects state; the
 licence files inside the Android wheels were **not verified**, and the texts are those in `licenses/`
 where the same licence is already there, otherwise "see upstream". The app shows the components and the
@@ -578,7 +578,7 @@ this table).
 
 | Component | Version | Licence (SPDX) | Upstream |
 |---|---|---|---|
-| Fotothiki (`core/`, the storage sync manager, the phone's own code) | 2.2.0 | GPL-3.0-or-later | this repository |
+| Fotothiki (`core/`, the storage sync manager, the phone's own code) | 2.3.0 | GPL-3.0-or-later | this repository |
 | Chaquopy (Gradle plugin and runtime) | 17.2.0 | MIT | https://github.com/chaquo/chaquopy |
 | CPython runtime and standard library (with OpenSSL and SQLite as built by Chaquopy; versions not verified) | 3.13 | PSF-2.0; OpenSSL: Apache-2.0; SQLite: public domain | https://www.python.org |
 | numpy (with `chaquopy_openblas` 0.2.20 and `chaquopy_libgfortran` 4.9) | 1.26.2 | BSD-3-Clause; OpenBLAS: BSD-3-Clause; libgfortran: GPL-3.0-or-later WITH GCC-exception-3.1 | https://numpy.org |

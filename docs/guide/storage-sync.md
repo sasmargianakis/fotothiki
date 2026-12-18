@@ -101,9 +101,11 @@ If the download won't fit, the window shows how much room you have and how much 
 
 ## Your phone
 
-The [Android app](phone.md) opens the same library to browse, share and export photos, and, once you
-turn on editing, to add tags and change Light and Crop. It doesn't join as a device. It reads the
-storage and loads photos as you look at them.
+The [Android app](phone.md) opens the same library to browse it by folder, tag or person, share and
+export photos, and, once you turn on editing, to add tags and change Light and Crop. It doesn't join as a
+device. It reads the storage and loads photos as you look at them. Its
+[camera uploads](phone.md#camera-uploads) add the photos you take with the phone to day folders in
+`Mobile`, and your computers download them at their next sync.
 
 For the phone, each computer that keeps originals puts copies of its photos on the storage as it
 syncs: a thumbnail, a viewing copy in WebP format, and for RAW files an editing preview. The status
@@ -231,9 +233,14 @@ without writing over a file that's already here. The next sync sends them up aga
 
 ## Settings
 
-Open **Sync**, choose **Storage** and press **Settings**. Choose when to sync, how many photos a
-sync can delete before asking, how long the storage keeps held files and the name of this computer.
-Press **Done**.
+Open **Sync**, choose **Storage** and press **Settings**. Choose when to sync, how fast this computer
+makes copies for the phone, how many photos a sync can delete before asking, how long the storage
+keeps held files and the name of this computer. Press **Done**.
+
+Under **Copies for the phone**, **Quickly** makes the copies of several photos at a time. **Gently**
+makes them one photo at a time: slower, but the computer stays free for other work. The change
+applies straight away, even during a sync. A computer with **Previews only** makes no copies and
+doesn't show this choice.
 
 ![Storage sync settings](../images/guide/storage-settings.jpg)
 

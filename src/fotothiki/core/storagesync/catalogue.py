@@ -200,6 +200,11 @@ class Catalogue:
             paths.sort(key=lambda p: (p not in newest, -newest.get(p, 0)))
         return [Album(path, counts[path]) for path in paths]
 
+    @property
+    def revision(self) -> tuple[int, int]:
+        """Invalidate derived lists after writes on this catalogue connection."""
+        return self._db.total_changes, self._db.execute("PRAGMA data_version").fetchone()[0]
+
     def subtree(self, folder: str = "") -> Iterator[Photo]:
         """One album at a time for offline downloads, including photos at the root."""
         prefix = folder + "/" if folder else ""
@@ -237,6 +242,10 @@ class Catalogue:
         if by_date:
             result.sort(key=lambda photo: (photo.mtime is None, -(photo.mtime or 0)))
         return result
+
+    def import_inventory(self):
+        """Include non-images, conflicts and tombstones when reserving new names."""
+        yield from self._db.execute("SELECT path, kind, content FROM versions")
 
     def history(self, path: str) -> tuple[dict[str, int], tuple[str, ...]]:
         """Causal dependencies and live predecessors, including a previous tombstone."""

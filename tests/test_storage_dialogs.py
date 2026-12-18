@@ -35,8 +35,9 @@ def make_storage(qapp, tmp_path):
         s.load_held = lambda: s.calls.append(("load_held",)) or True
         s.empty_held = lambda names: s.calls.append(("empty_held", names)) or True
         s.check_storage = lambda: s.calls.append(("check_storage",)) or True
-        for name in ("set_automatic", "set_delete_limit", "set_hold_days", "set_device_name"):
+        for name in ("set_automatic", "set_gentle_previews", "set_delete_limit", "set_hold_days", "set_device_name"):
             setattr(s, name, lambda *a, name=name: s.calls.append((name, *a)))
+        s.most_preview_renders = lambda: 4
         made.append(s)
         return s
 
@@ -490,6 +491,34 @@ def test_settings_cancelled_changes_nothing(qapp, make_storage, dialogs):
     d.name_edit.setText("Other")
     d.reject()
     assert s.calls == [] and d.result() == QDialog.DialogCode.Rejected
+
+
+def test_settings_copies_for_the_phone(qapp, make_storage, dialogs):
+    s = make_storage(gentle_previews=True)
+    d = open_(dialogs, sd.StorageSettingsDialog(s))
+    assert d.gentle and d.gentle_choice.picked and not d.quick_choice.picked
+    assert d.quick_choice.text.text() == "<b>Quickly</b> · up to 4 photos at a time"
+    assert d.gentle_choice.text.text() == "<b>Gently</b> · one photo at a time"
+    d.quick_choice.clicked.emit()
+    assert d.quick_choice.picked and not d.gentle_choice.picked and s.calls == []
+    d.done_button.click()
+    assert s.calls == [("set_gentle_previews", False)]
+    s = make_storage()
+    d = open_(dialogs, sd.StorageSettingsDialog(s))
+    assert d.quick_choice.picked and not d.gentle
+    d.gentle_choice.clicked.emit()
+    d.done_button.click()
+    assert s.calls == [("set_gentle_previews", True)]
+
+
+@pytest.mark.parametrize("cfg,most", [({"keep_previews": True, "previews_only": True}, 4), ({}, 1)])
+def test_settings_offer_gently_only_where_copies_are_made_several_at_a_time(qapp, make_storage, dialogs, cfg, most):
+    s = make_storage(**cfg)
+    s.most_preview_renders = lambda: most
+    d = open_(dialogs, sd.StorageSettingsDialog(s))
+    assert d.quick_choice is None and d.gentle_choice is None
+    d.done_button.click()
+    assert s.calls == []
 
 
 def test_settings_links_emit_signals_and_open_nothing(qapp, make_storage, dialogs):

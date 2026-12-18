@@ -11,11 +11,13 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import Qt, QThreadPool, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
+    QComboBox,
+    QMessageBox,
     QDialog,
     QFrame,
     QHBoxLayout,
@@ -37,6 +39,7 @@ from ..core.sidecar import load_edits
 from ..editing import EditSession
 from ..galleries import FINISHED, IDLE, RUNNING, GalleryManager
 from ..state import AppState
+from . import web_share
 from .connect_dialog import gallery_dialog_style
 from .export_dialog import OptionRow, _label, _section, build_header, drag_window_by_header
 from .widgets import DropdownPicker, SegmentedControl
@@ -164,6 +167,12 @@ class ShareDialog(QDialog):
         self.share_button = self._button("Share", self.start_share, primary=True)
         self.share_button.setDefault(True)
         row.addWidget(self.summary, 1)
+        self.web_config = web_share.connection()
+        self.sender_choice = QComboBox()
+        self.sender_choice.addItems(["This computer", "Web server"])
+        self.sender_choice.setAccessibleName("Send from")
+        row.addWidget(self.sender_choice)
+        row.addWidget(self._button("Web settings", self._web_settings))
         row.addWidget(self.cancel_button)
         row.addWidget(self.share_button)
         outer.addWidget(footer)
@@ -458,6 +467,7 @@ class ShareDialog(QDialog):
 
     def _on_mode(self, *_args) -> None:
         adding = self.mode() == "add"
+        self.sender_choice.setVisible(bool(self.web_config) and not adding)
         self.name_section.setText("Add to" if adding else "Title")
         self.title_edit.setVisible(not adding)
         self.gallery_picker.setVisible(adding)
@@ -523,8 +533,34 @@ class ShareDialog(QDialog):
         if self.stack.currentIndex() != self.PAGE_FORM or not self.share_button.isEnabled():
             return
         self._session.flush()  # what is on screen is what gets shared
+        if self.mode() == "new" and self.web_config and self.sender_choice.currentIndex():
+            self.web_task = web_share.Submit(self.web_config, self.build_request())
+            self.web_task.result.ready.connect(self._web_result)
+            self.stack.setEnabled(False)
+            self.summary.setText("Checking synced versions…")
+            QThreadPool.globalInstance().start(self.web_task)
+            return
         if self._manager.start_share(self.build_request()):
             self._sync()
+
+    def _web_settings(self):
+        web_share.configure(self)
+        self.web_config = web_share.connection()
+        self._on_mode()
+
+    def _web_result(self, job, count):
+        self.stack.setEnabled(True)
+        self._refresh()
+        if job:
+            QMessageBox.information(self, "Gallery accepted",
+                                    "You can turn off this computer. Find the link in Shared on the web.")
+            self.accept()
+        elif count > 0:
+            QMessageBox.warning(self, "Waiting for storage",
+                                f"{count} photos need syncing. Retry after sync or choose This computer.")
+        else:
+            QMessageBox.warning(self, "Acceptance unconfirmed",
+                                "Check Shared on the web before trying again or choosing This computer.")
 
     def cancel_upload(self) -> None:
         self.stop_button.setEnabled(False)

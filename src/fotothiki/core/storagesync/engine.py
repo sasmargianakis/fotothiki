@@ -33,6 +33,7 @@ import threading
 import time
 import unicodedata
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
@@ -77,6 +78,26 @@ FOLLOW_DOWN, FOLLOW_UP = "follow_down", "follow_up"
 
 PREVIEW_UNUSED_DAYS = 30  # at least: the holding days when they are longer
 TRANSFERS = 4  # files moved at the same time
+
+
+def _preview_workers() -> int:
+    """Photos whose browsing copies are rendered at the same time (#25): half the cores, at most four, and one for
+    every 4 GB of memory (a 24 MP photo takes about 450 MB while it renders)."""
+    workers = min(4, max(1, (os.cpu_count() or 2) // 2))
+    try:
+        memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (AttributeError, ValueError, OSError):
+        return workers
+    return max(1, min(workers, memory // (4 * 1024**3)))
+
+
+PREVIEW_WORKERS = _preview_workers()
+# Their uploads at the same time on the desktop (``storage_config.make_engine``): the copies are small, so a
+# storage far away keeps more of them busy (at 52 ms a request, eight go twice as fast as four). Within the SFTP
+# connector's own channels (eight).
+PREVIEW_UPLOADS = 8
+PREVIEW_QUEUE = 8  # at least this many rendered photos may wait for an upload worker (more with more transfers)
+PREVIEW_QUEUE_BYTES = 64 * 1024 * 1024  # and their copies together hold no more than this, give or take a photo
 INDEX_EVERY = 20  # record files read or written since this device's last index file: time for a new one
 KEEP_INDEXES = 2  # this device's newest index files stay; older ones go
 AWAY_DAYS = 90  # a device that has not synced for this long no longer holds back the cleaning up of record files
@@ -126,6 +147,18 @@ class _Foreign(ChangedMeanwhile):
         super().__init__("The file on the storage is not a version this device knows.")
         self.stamp = stamp
         self.hash = content_hash
+
+
+@dataclass(eq=False)
+class _ViewerPhoto:
+    """One fingerprint on its way through ``Engine._backfill_together``."""
+
+    content: str
+    paths: deque  # its library paths not looked at yet
+    path: str = ""  # the one rendered last
+    data: bytes | None = None  # that path's settings file, as rendered
+    wanted: tuple[str, ...] = ()  # the names its copies have (``derivatives.names``)
+    files: deque = field(default_factory=deque)  # (name, bytes): rendered, not sent yet, in order
 
 
 @dataclass
@@ -296,6 +329,8 @@ class Engine:
         make_preview: Callable[[Path], bytes] | None = None,
         transfers: int = TRANSFERS,
         make_thumb: Callable[..., bytes] | None = None,
+        preview_workers: int = PREVIEW_WORKERS,
+        preview_uploads: int | None = None,
     ):
         # Folders of the library this device does not keep (library paths). What is inside them on the
         # storage is not brought here, and a file that is not here is never read as deleted.
@@ -317,6 +352,14 @@ class Engine:
         # Files moved at the same time. Only the bytes move on other threads; every check, every change to the
         # library folder and every write to the database stays on the sync's own thread (``_carry_out``).
         self.transfers = max(1, int(transfers))
+        # Browsing copies rendered (``preview_workers``) and sent (``preview_uploads``; None: as many as
+        # ``transfers``) at the same time by ``_backfill_viewer``. With one of each they are made and sent one
+        # after the other on the sync's own thread, as before #25.
+        self.preview_workers = max(1, int(preview_workers))
+        self.preview_uploads = max(1, int(preview_uploads)) if preview_uploads is not None else None
+        # How many may render at once right now, at most ``preview_workers``; asked before each render starts, so
+        # a change takes effect during a sync. Set by the desktop manager from the owner's "Gently" (1). None: all.
+        self.preview_limit: Callable[[], int] | None = None
         self.resume_from = resume_from
         self.root = Path(root)
         self.storage = storage
@@ -2716,8 +2759,6 @@ class Engine:
         Manual sync checks the storage again even if no record changed. Idle background
         polls can skip the inventory after a completed pass over these same records.
         """
-        from . import derivatives
-
         checkpoint = layout.DISPLAYS
         cursors = json.dumps(self.state.cursors(), sort_keys=True)
         if not self.refresh_viewer and self.state.get(checkpoint) == cursors:
@@ -2738,53 +2779,265 @@ class Engine:
                 if not entry.is_dir and entry.size > 0:
                     available.add(entry.path)
 
+        if self.preview_workers > 1 or (self.preview_uploads or self.transfers) > 1:
+            failed = self._backfill_together(photos, available)
+        else:
+            failed = self._backfill_one_at_a_time(photos, available)
+        if failed:
+            self.summary.notes.append(f"Could not make viewing copies for {failed} items.")
+        if self._records_complete and not self.summary.left:
+            self.state.put(checkpoint, cursors)
+
+    # The steps of one browsing copy, shared by both ways of making them. Everything that reads the database or
+    # looks at the library runs on the sync's own thread; only ``_render_viewer`` and the upload itself may run on
+    # a worker.
+
+    def _viewer_job(self, path: str, content: str, available: set[str]) -> tuple[Path, bytes | None, tuple[str, ...]] | None:
+        """What the photo at ``path`` still needs: ``(original, settings, the names it should have)``, or None
+        when every one is on the storage already or the file is not this content here. ``_Left``: not now."""
+        from . import derivatives
+
+        disk, source = self._still(path)
+        if disk.hash != content or source.is_symlink():
+            return None
+        data = self._viewer_settings(path)
+        wanted = derivatives.names(source, content, data)
+        if all(name in available for name in wanted):
+            return None
+        return source, data, wanted
+
+    @staticmethod
+    def _render_viewer(source: Path, content: str, data: bytes | None, have: frozenset[str]) -> dict[str, bytes] | None:
+        """Render the missing copies (no database, no storage: a worker may do this). None when the original no
+        longer has the fingerprint it was rendered for. What ``derivatives.generate`` raises comes out as it is."""
+        from . import derivatives
+
+        files = derivatives.generate(source, content, data, have)
+        return files if _matches_hash(source, content) else None
+
+    def _viewer_still(self, path: str, data: bytes | None) -> None:
+        """Right before one copy goes up: the original and its edits are still the ones it was rendered from."""
+        self._still(path)
+        if data != self._viewer_settings(path):
+            raise _Left("changed")
+
+    def _viewer_there(self, name: str) -> bool:
+        """After a refused create-only upload: whether a usable copy is there (another device made it). An empty
+        or odd object stays as it is: never written over, even then."""
+        entry = self.eng.stat(name)
+        return entry is not None and not entry.is_dir and bool(entry.size)
+
+    def _viewer_made(self, name: str, wanted: tuple[str, ...]) -> None:
+        if name == wanted[0]:
+            self.summary.thumbs_made += 1
+        elif name == wanted[1]:
+            self.summary.displays_made += 1
+        else:
+            self.summary.previews_made += 1
+
+    def _backfill_one_at_a_time(self, photos: dict[str, list[str]], available: set[str]) -> int:
+        """Render and send each photo's copies in turn, on the sync's own thread. Returns how many failed."""
         failed = 0
         for number, (content, paths) in enumerate(photos.items()):
             for path in paths:
                 self._check_cancel()
                 try:
-                    disk, source = self._still(path)
-                    if disk.hash != content or source.is_symlink():
+                    job = self._viewer_job(path, content, available)
+                    if job is None:
                         continue
-                    data = self._viewer_settings(path)
-                    wanted = derivatives.names(source, content, data)
-                    if all(name in available for name in wanted):
-                        continue
+                    source, data, wanted = job
                     self._report(Progress(PREVIEWING, number, len(photos), path=path, direction=UP))
                     try:
-                        files = derivatives.generate(source, content, data, available)
+                        files = self._render_viewer(source, content, data, frozenset(available & set(wanted)))
                     except Exception:  # corrupt or unsupported image, leave it for a later pass
                         failed += 1
                         continue
-                    if not _matches_hash(source, content):
+                    if files is None:
                         raise _Left("changed")
                     for name, payload in files.items():
                         self._check_cancel()
-                        self._still(path)
-                        if data != self._viewer_settings(path):
-                            raise _Left("changed")
+                        self._viewer_still(path, data)
                         try:
                             self.eng.put(name, payload, only_if_absent=True)
                         except AlreadyThere:
                             # Never overwrite a racing writer, even for an empty object.
-                            entry = self.eng.stat(name)
-                            if entry is None or entry.is_dir or not entry.size:
+                            if not self._viewer_there(name):
                                 failed += 1
                                 continue
                         else:
-                            if name == wanted[0]:
-                                self.summary.thumbs_made += 1
-                            elif name == wanted[1]:
-                                self.summary.displays_made += 1
-                            else:
-                                self.summary.previews_made += 1
+                            self._viewer_made(name, wanted)
                         available.add(name)
                 except _Left:
                     continue  # no local original or a concurrent change
-        if failed:
-            self.summary.notes.append(f"Could not make viewing copies for {failed} items.")
-        if self._records_complete and not self.summary.left:
-            self.state.put(checkpoint, cursors)
+        return failed
+
+    # -- several photos at a time (#25) ---------------------------------------------------------
+    #
+    # Rendering runs on ``preview_workers`` threads and uploads on ``preview_uploads`` threads, so photos are rendered
+    # on several cores while earlier ones go up. Each photo goes through the same steps as above, in the same
+    # order: the paths of one fingerprint one after the other (they share names: nothing is rendered twice), and
+    # the copies of one path one after the other, each looked at again on this thread right before its upload is
+    # handed to a free worker. Only different photos overlap. Waiting work is bounded: at most PREVIEW_QUEUE
+    # rendered photos (and PREVIEW_QUEUE_BYTES) wait for an upload, so memory stays bounded and a Pause loses
+    # little. On Pause or an error nothing new starts; running uploads end and count, running renders end and
+    # are dropped, and no worker is left behind. ``preview_limit`` can lower the renders at any moment: renders
+    # already running finish, and new ones start only while fewer than the limit run.
+
+    def _backfill_together(self, photos: dict[str, list[str]], available: set[str]) -> int:
+        renders, sends = max(1, self.preview_workers), max(1, self.preview_uploads or self.transfers)
+
+        def renders_now() -> int:
+            limit = self.preview_limit
+            return renders if limit is None else max(1, min(renders, int(limit())))
+
+        queue_photos = max(PREVIEW_QUEUE, 2 * sends)
+        total = len(photos)
+        todo = iter(photos.items())
+        ready: deque[_ViewerPhoto] = deque()  # photos whose next path is to be looked at
+        waiting: deque[_ViewerPhoto] = deque()  # photos whose next copy waits for an upload worker
+        rendering: dict[Future, _ViewerPhoto] = {}
+        sending: dict[Future, tuple[_ViewerPhoto, str, int]] = {}
+        state = {"done": 0, "failed": 0, "held": 0, "rendered": 0}  # rendered: photos with copies not all sent
+        last_path = [""]
+        exhausted = [False]  # every photo was taken from ``todo``
+
+        def tell() -> None:
+            # "previews 5 of 12" shows done + 1: the photo being worked on, never one past the last.
+            if last_path[0]:
+                done = min(state["done"], total - 1)
+                self._report(Progress(PREVIEWING, done, total, path=last_path[0], direction=UP))
+
+        def next_path(photo: _ViewerPhoto) -> None:
+            if photo.paths:
+                ready.append(photo)
+            else:
+                state["done"] += 1
+                tell()
+
+        def drop_files(photo: _ViewerPhoto) -> None:
+            if photo.files:
+                state["held"] -= sum(len(payload) for _name, payload in photo.files)
+                photo.files.clear()
+                state["rendered"] -= 1
+
+        def take_next() -> _ViewerPhoto | None:
+            if ready:
+                return ready.popleft()
+            if not exhausted[0]:
+                for content, paths in todo:
+                    return _ViewerPhoto(content, deque(paths))
+                exhausted[0] = True
+            return None
+
+        def start_render() -> bool:
+            """Look at photos (on this thread) until one needs rendering and hand it to a worker. False when no
+            photo is left to look at."""
+            while True:
+                photo = take_next()
+                if photo is None:
+                    return False
+                path = photo.paths.popleft()
+                self._check_cancel()
+                try:
+                    job = self._viewer_job(path, photo.content, available)
+                except _Left:
+                    job = None  # no local original or a concurrent change
+                if job is None:
+                    next_path(photo)
+                    continue
+                photo.path, (source, photo.data, photo.wanted) = path, job
+                last_path[0] = path
+                tell()
+                have = frozenset(available & set(photo.wanted))
+                rendering[render_pool.submit(self._render_viewer, source, photo.content, photo.data, have)] = photo
+                return True
+
+        def start_send() -> None:
+            photo = waiting.popleft()
+            name, payload = photo.files[0]
+            try:
+                self._viewer_still(photo.path, photo.data)
+            except _Left:
+                drop_files(photo)
+                next_path(photo)
+                return
+            sending[send_pool.submit(self.eng.put, name, payload, only_if_absent=True)] = (photo, name, len(payload))
+
+        def rendered(future: Future) -> None:
+            photo = rendering.pop(future)
+            try:
+                files = future.result()
+            except Exception:  # corrupt or unsupported image, leave it for a later pass
+                state["failed"] += 1
+                next_path(photo)
+                return
+            if not files:  # changed while it was read (None), or nothing was missing after all
+                next_path(photo)
+                return
+            photo.files = deque(files.items())
+            state["held"] += sum(len(payload) for payload in files.values())
+            state["rendered"] += 1
+            waiting.append(photo)
+
+        def sent(future: Future) -> None:
+            photo, name, size = sending.pop(future)
+            state["held"] -= size
+            photo.files.popleft()
+            try:
+                future.result()
+            except AlreadyThere:
+                if self._viewer_there(name):
+                    available.add(name)
+                else:
+                    state["failed"] += 1  # never written over, even an empty object
+            else:
+                self._viewer_made(name, photo.wanted)
+                available.add(name)
+            if photo.files:
+                waiting.appendleft(photo)  # its next copy before other photos' first ones
+            else:
+                state["rendered"] -= 1
+                next_path(photo)
+
+        render_pool = ThreadPoolExecutor(max_workers=renders, thread_name_prefix="storage-sync-render")
+        send_pool = ThreadPoolExecutor(max_workers=sends, thread_name_prefix="storage-sync-send")
+        try:
+            while True:
+                self._check_cancel()
+                while waiting and len(sending) < sends:
+                    start_send()
+                while (
+                    (ready or not exhausted[0])
+                    and len(rendering) < renders_now()
+                    and state["rendered"] + len(rendering) < queue_photos
+                    and state["held"] < PREVIEW_QUEUE_BYTES
+                ):
+                    if not start_render():
+                        break
+                if not rendering and not sending:
+                    if not waiting and not ready and exhausted[0]:
+                        break  # every photo went through
+                    continue  # a copy was left (its worker is free again) or a path waits for its turn
+                finished, _ = wait([*rendering, *sending], timeout=0.2, return_when=FIRST_COMPLETED)
+                for future in finished:
+                    if future in sending:
+                        sent(future)  # a failed upload raises here, as one at a time it does
+                    else:
+                        rendered(future)
+        except BaseException:
+            # Paused, or an upload or a check failed: start nothing more. Uploads that are running end, and what
+            # they did is written down (a failing one adds nothing); renders end and are dropped.
+            render_pool.shutdown(wait=True, cancel_futures=True)
+            for future in list(sending):
+                try:
+                    sent(future)
+                except BaseException:  # noqa: BLE001 (the error that stopped it is the one raised)
+                    pass
+            raise
+        finally:
+            render_pool.shutdown(wait=True)
+            send_pool.shutdown(wait=True)
+        return state["failed"]
 
     def _viewer_settings(self, path: str) -> bytes | None:
         """Only render edits agreed in the records and still present on disk."""

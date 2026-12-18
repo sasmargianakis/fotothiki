@@ -72,8 +72,10 @@ def make_manager(tmp: Path) -> ss.StorageSync:
     s._storage = ss.StorageInfo(sc.KIND_S3, "S3", "s3.example.com · photos/library", 48_112, 205_000_000_000,
                                 ss.HeldStats(57, 2_100_000_000), 30, True)
     s.calls = []
-    for name in ("answer", "restore_held", "set_automatic", "set_delete_limit", "set_hold_days", "set_device_name"):
+    for name in ("answer", "restore_held", "set_automatic", "set_gentle_previews", "set_delete_limit", "set_hold_days",
+                 "set_device_name"):
         setattr(s, name, lambda *a, name=name: s.calls.append((name, *a)))
+    s.most_preview_renders = lambda: 4  # "up to 4 photos at a time", whatever computer renders the shot
     s.load_held = lambda: s.calls.append(("load_held",)) or True
     s.empty_held = lambda: s.calls.append(("empty_held",)) or True
     s.check_storage = lambda: s.calls.append(("check_storage",)) or True

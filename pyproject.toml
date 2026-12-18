@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fotothiki"
-version = "2.2.0"
+version = "2.3.0"
 description = "A Lightroom alternative for Linux and macOS: browse, edit, organise, back up, sync and share photos kept in plain folders"
 readme = "README.md"
 license = "GPL-3.0-or-later"

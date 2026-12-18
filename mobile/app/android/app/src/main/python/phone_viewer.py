@@ -102,6 +102,18 @@ class Session:
         if old:
             old.close()
 
+    def browse_group(self, section, label, by_date=False):
+        groups = self.tags.groups()[section]
+        if not label:
+            self.photos = {}
+            return json.dumps([[name, len(items)] for _, (name, items) in sorted(groups.items())])
+        _, items = groups.get(label.casefold(), (label, []))
+        photos = sorted(items, key=lambda p: (Path(p.path).name.casefold(), p.path))
+        if by_date:
+            photos.sort(key=lambda p: (p.mtime is None, -(p.mtime or 0)))
+        self.photos = {photo.path: photo for photo in photos}
+        return json.dumps([[p.path, -1] for p in photos])
+
     def browse(self, folder, by_date=False):
         albums = self.catalogue.albums(folder, by_date=by_date)
         photos = self.catalogue.photos(folder, by_date=by_date)
@@ -196,21 +208,37 @@ class Session:
         from phone_editor import Editor
         return Editor(self, self.photos[path], original)
 
-    def export(self, path):
-        """Full-size JPEG from a verified original, with the desktop's saved edits."""
+    def export_options(self):
+        from fotothiki.core.presets import default_presets
+        return json.dumps([[p.id, p.label, p.mode == "exact"] for p in default_presets()])
+
+    def export(self, path, preset_id="original", webp=False, cached=False, border=False):
+        """Cached exports only use the already rendered display, never the network."""
         import io
         import tempfile
-        from phone_editor import named_original
-        from fotothiki.core.export import render_photo
+        from phone_editor import named_original, display_webp
+        from fotothiki.core.export import render_photo, fit_image, FIT_BORDER, FIT_CROP
+        from fotothiki.core.presets import default_presets, original_preset
         from fotothiki.core.thumbnails import settings_from
 
         photo = self.photos[path]
-        if photo.edits is None:
+        if photo.conflict or photo.edits is None:
             raise ValueError("Unresolved settings.")
-        data, _ = self.drafts.get(photo)
-        with tempfile.TemporaryDirectory(dir=self.cache.cache.parent) as temp:
-            named = named_original(self, photo, temp)
-            image = render_photo(named, settings_from(data))
+        preset = next(p for p in [original_preset(), *default_presets()] if p.id == preset_id)
+        data, folder = self.drafts.get(photo)
+        with tempfile.TemporaryDirectory(dir=getattr(self, "export_scratch", self.cache.cache.parent)) as temp:
+            if cached:
+                source = folder / "display" if folder else self.cache.lookup(photo, "display")
+                if not source:
+                    raise FileNotFoundError("No cached preview.")
+                image = _read_display(source, Path(temp))
+            else:
+                image = render_photo(named_original(self, photo, temp), settings_from(data))
+            image = fit_image(image, preset, FIT_BORDER if border else FIT_CROP)
+            if webp:
+                target = Path(temp) / "export.webp"
+                display_webp(image, target)
+                return target.read_bytes()
             out = io.BytesIO()
             image.save(out, "JPEG", quality=95)
             return out.getvalue()
@@ -232,3 +260,26 @@ def start(context):
     os.environ["FOTOTHIKI_CONFIG_DIR"] = str(private / "config")
     phone.use_logins()
     return Session(private, lambda library: phone.viewer_cache(app, library))
+
+def _read_display(source, temp):
+    import sys
+    from PIL import Image
+    if hasattr(sys, "getandroidapilevel"):
+        # Android Pillow lacks WebP support. Decode via the platform without
+        # reapplying any of the edits already baked into the display.
+        from java import jclass
+        bitmap = jclass("android.graphics.BitmapFactory").decodeFile(str(source))
+        if bitmap is None:
+            raise ValueError("Unreadable preview.")
+        source = temp / "preview.png"
+        try:
+            stream = jclass("java.io.FileOutputStream")(str(source))
+            try:
+                if not bitmap.compress(jclass("android.graphics.Bitmap$CompressFormat").PNG, 100, stream):
+                    raise OSError("Preview conversion failed.")
+            finally:
+                stream.close()
+        finally:
+            bitmap.recycle()
+    with Image.open(source) as image:
+        return image.convert("RGB")

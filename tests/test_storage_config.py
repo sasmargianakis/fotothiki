@@ -371,6 +371,15 @@ def test_make_engine(tmp_path):
     assert engine.root == lib and engine.storage is storage and engine.state is state
     assert engine.limit == 7 and engine.name == "studio" and engine.keep_days == 12
     assert engine.clock is tick
+    from fotothiki.core.storagesync.engine import PREVIEW_UPLOADS, PREVIEW_WORKERS
+
+    assert engine.preview_workers == PREVIEW_WORKERS and engine.preview_uploads == PREVIEW_UPLOADS == 8  # (#25)
+    os.environ[sc.PREVIEW_WORKERS_VARIABLE] = "1"
+    try:
+        engine = sc.make_engine(cfg, storage, state, volumes=[ROOT])
+    finally:
+        del os.environ[sc.PREVIEW_WORKERS_VARIABLE]
+    assert engine.preview_workers == engine.preview_uploads == 1 and engine.transfers > 1
     cfg.library = None
     with pytest.raises(StorageConfigError):
         sc.make_engine(cfg, storage, state)
@@ -396,6 +405,31 @@ def test_automatic_paused_join_and_first_upload_flags(tmp_path):
     cfg.file_path.write_text(json.dumps({"enabled": True, "kind": "s3"}))
     old = StorageConfig.load()
     assert old.enabled and old.automatic and not old.paused and not old.join_waits and not old.first_upload
+
+
+def test_gentle_previews_is_kept_and_defaults_to_quickly(tmp_path):
+    cfg = StorageConfig.load()
+    assert cfg.gentle_previews is False
+    cfg.gentle_previews = True
+    cfg.save()
+    assert StorageConfig.load().gentle_previews is True
+    assert json.loads(cfg.file_path.read_text())["gentle_previews"] is True
+    data = json.loads(cfg.file_path.read_text())
+    data["gentle_previews"] = "yes"  # damaged: its own default
+    cfg.file_path.write_text(json.dumps(data))
+    assert StorageConfig.load().gentle_previews is False
+    cfg.file_path.write_text(json.dumps({"enabled": True, "kind": "s3"}))  # written before #25
+    assert StorageConfig.load().gentle_previews is False
+
+
+def test_most_preview_renders_is_the_engines_or_the_environments(monkeypatch):
+    from fotothiki.core.storagesync.engine import PREVIEW_WORKERS
+
+    monkeypatch.delenv(sc.PREVIEW_WORKERS_VARIABLE, raising=False)
+    assert sc.most_preview_renders() == PREVIEW_WORKERS
+    for text, wanted in (("1", 1), ("3", 3), ("nonsense", PREVIEW_WORKERS)):
+        monkeypatch.setenv(sc.PREVIEW_WORKERS_VARIABLE, text)
+        assert sc.most_preview_renders() == wanted
 
 
 def test_open_storage_with_a_login_that_is_not_stored(tmp_path):

@@ -60,4 +60,7 @@ exists merges the two. **Remove this tag from all photos…** takes it off every
 
 When you [export](export.md), you can choose to write the tags into the exported files as keywords.
 
+On the phone, the **Tags** tab of the [Android app](phone.md#tags-and-people) lists the same tags and
+shows each tag's photos from the whole library.
+
 Next: [People](people.md).

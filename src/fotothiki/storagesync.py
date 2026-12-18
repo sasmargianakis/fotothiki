@@ -1703,6 +1703,8 @@ class StorageSync(QObject):
                     done.found, _devices = eng.look_at_storage(storage)
                 state = open_state()
                 engine = sc.make_engine(cfg, storage, state, volumes=volumes)  # type: ignore[arg-type]
+                # "Gently" read from the live settings, so a change made during this sync takes effect in it
+                engine.preview_limit = lambda most=engine.preview_workers: 1 if this._config.gentle_previews else most
                 done.root = engine.root
                 rate, last = _Rate(), [0.0, ""]
                 engine.on_progress = lambda p: forward(p, rate, last)
@@ -2044,6 +2046,18 @@ class StorageSync(QObject):
         self._save()
         self._set_status()
         self.changed.emit()
+
+    def set_gentle_previews(self, on: bool) -> None:
+        """"Copies for the phone": Gently (one photo at a time) or Quickly. A running sync follows it from its next
+        photo."""
+        self._config.gentle_previews = bool(on)
+        self._save()
+        self.changed.emit()
+
+    @staticmethod
+    def most_preview_renders() -> int:
+        """The "up to 4" of "Copies for the phone: Quickly" on this computer; 1: nothing to choose."""
+        return sc.most_preview_renders()
 
     def set_delete_limit(self, photos: int) -> None:
         self._config.delete_limit = photos

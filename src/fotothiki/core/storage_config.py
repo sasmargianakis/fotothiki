@@ -240,6 +240,7 @@ class StorageConfig:
     last_sync: str = ""
     last_summary: str = ""
     automatic: bool = True  # False: "Only when I press Sync"
+    gentle_previews: bool = False  # "Copies for the phone: Gently": render one photo's browsing copies at a time (#25)
     paused: bool = False  # the owner paused the first upload: nothing starts by itself until Sync now
     join_waits: bool = False  # a join was compared and waits for "Start"
     first_upload: bool = False  # the storage was empty when sync was turned on; the first upload is not finished
@@ -300,6 +301,7 @@ class StorageConfig:
             last_sync=_text(data, "last_sync"),
             last_summary=_text(data, "last_summary"),
             automatic=_flag(data, "automatic", True),
+            gentle_previews=_flag(data, "gentle_previews", False),
             paused=_flag(data, "paused", False),
             join_waits=_flag(data, "join_waits", False),
             first_upload=_flag(data, "first_upload", False),
@@ -346,6 +348,7 @@ class StorageConfig:
             "last_sync": self.last_sync,
             "last_summary": self.last_summary,
             "automatic": self.automatic,
+            "gentle_previews": self.gentle_previews,
             "paused": self.paused,
             "join_waits": self.join_waits,
             "first_upload": self.first_upload,
@@ -561,6 +564,29 @@ def open_storage(
         raise StorageConfigError(str(exc)) from None
 
 
+PREVIEW_WORKERS_VARIABLE = "FOTOTHIKI_PREVIEW_WORKERS"
+
+
+def preview_workers() -> int | None:
+    """How many browsing copies the sync renders and sends at the same time (#25), when the environment variable
+    ``FOTOTHIKI_PREVIEW_WORKERS`` says so (1: one after the other, as before; at most 16). None: the engine's own
+    choice of renders (``PREVIEW_WORKERS``) with ``PREVIEW_UPLOADS`` uploads. The owner's "Gently"
+    (``gentle_previews``) lowers the renders to one while it is on, and never raises them."""
+    text = os.environ.get(PREVIEW_WORKERS_VARIABLE, "").strip()
+    if not text.isdigit() or int(text) < 1:
+        return None
+    return min(int(text), 16)
+
+
+def most_preview_renders() -> int:
+    """How many photos this computer renders browsing copies of at once with "Quickly": the "up to 4" of the
+    settings. 1: there is nothing to choose, and the choice is not shown."""
+    from .storagesync.engine import PREVIEW_WORKERS
+
+    workers = preview_workers()
+    return PREVIEW_WORKERS if workers is None else workers
+
+
 def make_engine(
     cfg: StorageConfig,
     storage: Storage,
@@ -569,8 +595,9 @@ def make_engine(
     clock: Callable[[], float] = time.time,
     volumes: list[Volume] | None = None,
 ) -> Engine:
-    from .storagesync.engine import Engine
+    from .storagesync.engine import PREVIEW_UPLOADS, Engine
 
+    workers = preview_workers()
     return Engine(
         library_folder(cfg, volumes), storage, state,
         clock=clock, limit=cfg.delete_limit, name=cfg.device_name, keep_days=cfg.hold_days,
@@ -579,4 +606,5 @@ def make_engine(
         previews_dir=previews_dir() if cfg.keep_previews else None,
         make_preview=_make_preview,
         make_thumb=_make_thumb,
+        **({"preview_uploads": PREVIEW_UPLOADS} if workers is None else {"preview_workers": workers, "preview_uploads": workers}),
     )

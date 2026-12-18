@@ -6,6 +6,9 @@ Fotothiki copies the photos from a card into one folder per day, named `dd-mm-YY
 description after the date. Photos are copied, never moved: the card is left as it was. Videos stay on the
 card, and photos you imported before are skipped.
 
+Photos taken with the phone reach the library through the Android app's
+[camera uploads](phone.md#camera-uploads), into day folders named the same way.
+
 ## Import, step by step
 
 ### 1. Put the card in

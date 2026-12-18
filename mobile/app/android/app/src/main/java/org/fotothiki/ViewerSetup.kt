@@ -49,4 +49,5 @@ fun MainActivity.viewerSetup(kind: String = "s3", saved: Boolean = false) {
         }
         connect(data)
     }
+    hint("Fotothiki $version".trim())
 }

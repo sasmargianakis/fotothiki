@@ -4,11 +4,12 @@
 
 The Android app opens the library your computers keep in step with [Storage sync](storage-sync.md). It
 reads the list of folders and photos from the storage and loads pictures as you scroll, so a phone with
-little free space can browse a large library. The app starts read-only. Turn on editing when you want to
-add tags or change Light and Crop.
+little free space can browse a large library by folder, tag or person. Editing starts off. Turn on editing
+when you want to add tags or change Light and Crop.
 
-The phone never changes or uploads an original, and it can't delete, move or rename photos. It doesn't
-add photos from the phone's camera; add them on a computer. Videos and other files aren't shown.
+The phone can't delete, move or rename library photos. It adds photos to the library only with
+[Camera uploads](#camera-uploads), which send the phone's own camera photos one way, from the phone to the
+storage. Videos and other files don't appear in the photo grid.
 
 ## Before you start
 
@@ -50,11 +51,13 @@ address or login of that library. A different library is refused.
 
 | Connect to storage | Your albums |
 |---|---|
-| ![The SFTP fields of Connect to storage](../images/guide/phone-setup.jpg) | ![Your albums, read only](../images/guide/phone-library.jpg) |
+| ![The SFTP fields of Connect to storage](../images/guide/phone-setup.jpg) | ![Your albums with the Folders, Tags and People tabs](../images/guide/phone-library.jpg) |
 
 ## Browse
 
-**Your albums** lists the top folders of the library with the number of photos in each, subfolders
+**Your albums** has three tabs: **Folders**, **Tags** and **People**.
+
+**Folders** lists the top folders of the library with the number of photos in each, subfolders
 included. Tap a folder to open it. Subfolders come first, then the photos in a grid. Back goes up one
 folder.
 
@@ -66,6 +69,31 @@ folder.
 - **Refresh** gets changes from the storage. Without a connection the app shows **Offline · saved
   catalogue** and the folders as they were last read.
 - A photo marked **Conflict** has different versions on two devices. Resolve it on a computer.
+
+### Tags and People
+
+**Tags** lists every tag in the library with its number of photos. Tags you added on the phone are
+included, even while they are still waiting to be sent. **People** lists the people named on your
+computers.
+
+Tap a tag or a person to see their photos from every folder in one grid. **Search tags** and **Search
+people** filter the lists by name. In a tag's or a person's photos, **Search photos** filters them by file
+name, and the sort button works as in a folder. Tap a photo to open it, or long-press to select several,
+as in a folder. Back returns to the list.
+
+People shows the names you gave or confirmed on a computer. Probable matches still to check there, and
+faces you hid, aren't listed. Faces are found and named only on a computer: see [People](people.md).
+
+Both lists come from the saved catalogue, so they work offline. **Refresh** picks up new tags and names
+after your computers have synced.
+
+| Tags | Photos tagged *favourite*, from three folders |
+|---|---|
+| ![The Tags tab: each tag with its number of photos](../images/guide/phone-tags.jpg) | ![The photos with the tag favourite, from several folders](../images/guide/phone-tag.jpg) |
+
+| People | A person's photos |
+|---|---|
+| ![The People tab: the names from the computers](../images/guide/phone-people.jpg) | ![The photos of one person](../images/guide/phone-person.jpg) |
 
 ## View a photo
 
@@ -83,18 +111,135 @@ The buttons are **Original**, **Share**, **Export** and **Offline**. With editin
 ## Share, export and save the original
 
 - **Share** saves JPEG copies at viewing size to `Pictures/Exports` and opens Android's share menu.
-- **Export** downloads the originals it needs and saves full-size JPEGs to `Pictures/Exports`. They are
-  drawn with the same code as an export on a computer, so edits made there, such as Effects and Remove,
-  are in them.
+- **Export** saves edited copies at the size you choose to `Pictures/Exports`. See below.
 - **Original** downloads the original file unchanged. Android then asks where to save it.
 
-Both kinds of JPEG include the photo's edits. They are independent copies: clearing the cache or
-removing offline copies leaves them alone.
+Shared and exported copies include the photo's edits. They carry no metadata: no location, camera data or
+date. They are independent copies: clearing the cache or removing offline copies leaves them alone.
 
 **To act on several photos**, long-press one to select it, then tap more. The bar at the bottom offers
 **Share**, **Export** and **Offline**, and **Tags** with editing on. **×** with the number selected
 clears the selection. A batch shows its progress and can stop after the current photo. Copies that were
 finished are kept if something fails.
+
+### Export
+
+**Export** opens a page with four choices. Press **Export** at the bottom of it to save the copies.
+
+- **Size**: **Full size**, or one of the export sizes a computer offers: Facebook Feed photo (2048 pixels
+  on the long side), Facebook Story, Instagram Square, Portrait, Landscape and Story or reel, and TikTok
+  Vertical (exact sizes, such as 1080 × 1350 for Instagram Portrait). Sizes you added to the presets file
+  on a computer aren't on the phone.
+- **Fit** appears for an exact size. When the photo's shape is different, **Crop to fill** cuts the photo
+  to the size's shape, from the middle, and **Black border** keeps the whole photo and fills the rest with
+  black.
+- **Format**: **JPEG** (quality 95) or **WebP** (quality 75).
+- **Source**:
+  - **Original** downloads the originals that aren't on the phone and draws each photo at full quality
+    with the same code as an export on a computer, so edits made there, such as Effects, Remove and lens
+    correction, are in it.
+  - **Cached preview** uses only the viewing copies already on the phone, of photos you have looked at or
+    kept offline, and needs no connection. A viewing copy is at most 2048 pixels on the long side, so
+    **Full size** becomes **Preview size**, and a bigger size is enlarged from it, not sharper. If a photo's
+    viewing copy isn't on the phone, the export stops at that photo without downloading anything. The
+    copies already made are kept.
+
+| Export | Export size |
+|---|---|
+| ![Export: Instagram Portrait with a black border, WebP, from cached previews](../images/guide/phone-export.jpg) | ![The export sizes](../images/guide/phone-export-size.jpg) |
+
+## Camera uploads
+
+Camera uploads send photos taken with the phone into the library on the storage, one way. Your computers
+download them at their next sync. They work with editing on or off.
+
+Open **Storage**, then **Camera uploads**.
+
+- **Scan and upload** checks every photo in the phone's `DCIM/Camera` folder and its subfolders, of every
+  date, and uploads the ones that aren't in the library yet.
+- **Choose photos** opens Android's file picker, so you can pick the photos to upload yourself.
+- **Automatic scan** is **Off** until you turn it on. See [Automatic uploads](#automatic-uploads).
+
+So you can take 100 photos, delete the 20 you don't want in your gallery, then press **Scan and upload** to
+send the other 80. Keep Fotothiki open while it works. **Stop after current file** stops it; what was sent
+stays on the storage.
+
+The first time, Android asks for access to your photos (and videos, if you include them). Allow access to
+all of them: with access to selected photos only, a scan can't run. Fotothiki uploads each file exactly as
+the camera wrote it, including the GPS location if your camera app records one. If you don't want locations
+on the storage, turn off location tags in your camera app.
+
+| Camera uploads | Automatic scan | After an upload |
+|---|---|---|
+| ![Camera uploads: Scan and upload, Choose photos and the settings](../images/guide/phone-camera.jpg) | ![Automatic scan: From now on, All existing and new, Choose start date](../images/guide/phone-camera-auto.jpg) | ![The result: 5 verified, 1 duplicate, 1 excluded](../images/guide/phone-camera-report.jpg) |
+
+### What is uploaded, and where
+
+- **Photos** in the formats Fotothiki reads: JPEG, PNG, TIFF, WebP and, with **Include RAW / DNG** on,
+  RAW files (DNG, ARW, CR2, CR3, NEF, RAF, ORF, RW2, PEF, SRW). Other formats, such as HEIC, aren't
+  supported and are counted as failed: set the camera app to JPEG.
+- **Videos** (MP4, MOV, M4V, WebM, 3GP, MKV) only with **Include videos** on. They are uploaded as files
+  and don't appear in the app's grid.
+- Each original goes to a folder for its day, `Mobile/dd-mm-YYYY`, as the computer's
+  [card import](import.md) names its folders. The day is the date the photo was taken; when the phone
+  doesn't know it, the date in the photo's own data, then the day it was added to the phone, then the day
+  of the upload.
+- A different file with a name that is already taken gets a short code added to its name. Nothing on the
+  storage is replaced.
+- The phone makes the photo's thumbnail and viewing copy, and for a RAW file its editing preview, so the
+  photo can be seen on phones at once. Press **Refresh** in **Your albums** to see it.
+
+| A day folder in Mobile | Scanning again |
+|---|---|
+| ![The photos of 15-12-2026 in the Mobile folder](../images/guide/phone-camera-album.jpg) | ![A second scan: 0 verified, 5 duplicates](../images/guide/phone-camera-rescan.jpg) |
+
+### The settings
+
+**Wi-Fi only** starts on. **Charging only**, **Include RAW / DNG** and **Include videos** start off. They
+apply to manual and automatic uploads. A scan that can't start says why, for example **Waiting for Wi-Fi.**,
+and one that loses Wi-Fi or charging on the way pauses before the next file.
+
+### Automatic uploads
+
+Press **Automatic scan · Off** and choose which photos it may upload:
+
+- **From now on**: photos taken from this moment on.
+- **All existing and new**: everything in `DCIM/Camera`.
+- **Choose start date…**: photos taken from that day on.
+
+Android then checks about every 15 minutes, or later when it saves battery, also after the phone restarts,
+and only on Wi-Fi or while charging if those settings are on. The app doesn't have to be open. Press
+**Automatic scan · On** to turn it off again; Android then runs no more checks. A file being sent at that
+moment can still finish.
+
+**Scan and upload** with automatic uploads on still checks every date, after asking **Scan all camera
+dates?**. Turning on **Include videos** may need a new permission; automatic uploads are then turned off
+until you turn them on again.
+
+### The result
+
+**Last upload** keeps the result of the last scan:
+
+- **verified**: new originals uploaded, then read back from the storage and found identical to the photo on
+  the phone (SHA-256). This downloads each new file once more, so it uses as much data again.
+- **duplicates**: skipped, because this phone uploaded them before or the same file is already somewhere in
+  the library, for example from a card import on a computer. Files are compared by content, not by name.
+- **failed**: not uploaded. Run the scan again, or choose them again.
+- **excluded**: left out by the settings: RAW files or videos. (An automatic scan doesn't count photos
+  taken before its start date at all.)
+- **remaining**: not reached, because the scan was stopped or lost Wi-Fi or charging.
+
+### What it never does
+
+- It never deletes or changes anything in the phone's gallery. Deleting a photo from the gallery never
+  deletes its upload.
+- It never replaces or deletes anything in the library.
+- A photo you delete from the library on a computer isn't uploaded again from this phone. The phone keeps
+  a record of what it has uploaded; clearing the cache doesn't touch it, but clearing the app's data or
+  uninstalling the app removes it, and a later scan would upload those photos again.
+
+Before you free up space on the phone, check that the photos are in the library, and keep a separate
+[backup](backup.md).
 
 ## Keep photos for offline use
 
@@ -108,34 +253,39 @@ Browsing and viewing work on any connection. You can stop a long download at any
 is kept; start it again to complete it.
 
 Offline copies are kept apart from the cache, and the cache limit doesn't count them. **Manage offline
-copies** in **Storage** removes them again. Uninstalling the app removes them too.
+copies** in **Storage** removes them again. Uninstalling the app removes them too. With offline copies,
+**Export** with **Cached preview** works without a connection.
 
 ## Storage and the cache
 
 Press **Storage** on **Your albums**.
 
-- The top line shows how much of the cache is in use, for example *3.2 GB of 25 GB*, split into
+- **Camera uploads** opens the [camera uploads](#camera-uploads) page.
+- **Enable editing** or **Return to read only**, and any tags or edits waiting to be sent.
+- The line below shows how much of the cache is in use, for example *3.2 GB of 25 GB*, split into
   thumbnails, viewing copies and editing files. When the cache is full, the copies you looked at longest
   ago go first.
 - **Cache limit** is 25 GB to start with. Choose 1, 5, 10, 25 or 50 GB, or **Custom…** for another
   whole number of gigabytes.
 - **Clear cache** removes the temporary copies. Android may also clear them when the phone runs short of
-  space. Either way the catalogue, offline copies, pending changes and the library on the storage stay as
-  they are.
+  space. Either way the catalogue, offline copies, pending changes, the camera upload records and the
+  library on the storage stay as they are.
 - **Offline** shows the room offline copies take, with **Wi-Fi only for bulk downloads**, **Download all
   thumbnails** and **Manage offline copies**.
-- **Enable editing** or **Return to read only**, and any tags or edits waiting to be sent.
-- **About and licences** shows the app's version and licences.
+- **Storage connection** changes the address or login of the library.
+- **About and licences** shows the licences. The app's version is on the line under it, and at the bottom
+  of **Connect to storage**.
 
-| Storage & cache | Cache limit |
-|---|---|
-| ![Storage & cache: the cache, offline copies and editing](../images/guide/phone-storage.jpg) | ![The cache limit choices](../images/guide/phone-cache.jpg) |
+| Storage & cache | Cache limit | The version |
+|---|---|---|
+| ![Storage & cache: Camera uploads, editing, the cache and offline copies](../images/guide/phone-storage.jpg) | ![The cache limit choices](../images/guide/phone-cache.jpg) | ![The bottom of Storage & cache, with the version under About and licences](../images/guide/phone-version.jpg) |
 
 ## Turn on editing
 
 In **Storage**, press **Enable editing**, then **Enable**. Tags and edits you save are then sent to the
 storage, and your computers pick them up at their next sync. Originals stay unchanged. Editing lasts
 until you press **Return to read only** or the app restarts, so the phone always starts read-only.
+Camera uploads don't need editing on.
 
 ## Tags
 
@@ -190,8 +340,8 @@ phone until they are sent.
 
 ## Upgrading from 2.1.0
 
-Fotothiki 2.2.0 for Android works only with a library on storage. It doesn't open the phone-only library
-of 2.1.0 or run its two-way phone sync. Before you install 2.2.0 over 2.1.0:
+Fotothiki 2.2.0 and later for Android work only with a library on storage. They don't open the phone-only
+library of 2.1.0 or run its two-way phone sync. Before you install a newer version over 2.1.0:
 
 1. Let 2.1.0 finish syncing, so that no changes are waiting on the phone.
 2. Copy off any photos, edits and tags that exist only on the phone, or bring them to a computer.
@@ -202,7 +352,7 @@ After the upgrade:
   storage**. Press **Understood**. It doesn't ask again.
 - A library in `Pictures/Fotothiki` stays there as ordinary files. Your gallery and file manager still
   see them.
-- A library kept inside the app stays in the app's private storage, where 2.2.0 doesn't show it.
+- A library kept inside the app stays in the app's private storage, where the new version doesn't show it.
   Uninstalling the app or clearing its data deletes it. Android doesn't install an older version over a
   newer one, so going back to 2.1.0 means uninstalling first.
 - **Use previous storage connection** opens the library 2.1.0 synced with, if storage sync was on.

@@ -56,6 +56,43 @@ class Tags:
             data = json.loads(payload)
         return data
 
+    def groups(self):
+        """One pass over the local catalogue for both indexes, including queued tags."""
+        from fotothiki.core.facetags import FaceTag
+
+        revision = (self.catalogue.revision, self.db.total_changes)
+        if getattr(self, "_revision", None) == revision:
+            return self._groups
+        pending = set(self.pending())
+        groups = {"Tags": {}, "People": {}}
+        for photo in self.catalogue.subtree():
+            if photo.conflict or (not photo.settings and photo.path not in pending):
+                continue
+            try:
+                data = self._values(photo) if photo.path in pending else document(photo)
+            except ValueError:
+                # A pending publication may block editing. Keep the synced names visible.
+                try:
+                    data = document(photo)
+                except ValueError:
+                    continue
+            faces = data.get("faces")
+            names = []
+            if isinstance(faces, list):
+                for entry in faces:
+                    face = FaceTag.from_dict(entry)
+                    if face and face.name and not face.hidden:
+                        names.append(face.name)
+            for section, labels in (("Tags", tagnames.unique(sidecar.tags_of(data))), ("People", names)):
+                seen = set()
+                for label in labels:
+                    key = label.casefold()
+                    if key not in seen:
+                        groups[section].setdefault(key, (label, []))[1].append(photo)
+                        seen.add(key)
+        self._revision, self._groups = revision, groups
+        return groups
+
     def names(self, photos):
         return json.dumps(tagnames.unique(tag for p in photos for tag in sidecar.tags_of(self._values(p))))
 
@@ -79,7 +116,7 @@ class Tags:
                 self.db.execute("INSERT OR REPLACE INTO queue(path,fingerprint,base,payload) VALUES(?,?,?,?)",
                                 (photo.path, photo.fingerprint, photo.settings_hash, payload))
 
-    def publish(self, store):
+    def publish(self, store, only_path=None):
         self.require()
         if not self.pending():
             return 0
@@ -90,6 +127,8 @@ class Tags:
         for path, fingerprint, base, payload in self.db.execute(
             "SELECT path,fingerprint,base,payload FROM queue ORDER BY path"
         ).fetchall():
+            if only_path is not None and path != only_path:
+                continue
             parent = path.rpartition("/")[0]
             if parent != folder:
                 folder = parent
@@ -109,7 +148,7 @@ class Tags:
                 self.db.execute("DELETE FROM queue WHERE path=?", (path,))
         if n is not None:
             self.catalogue.refresh(reader)
-        return len(self.pending())
+        return len(self.pending()) if only_path is None else int(only_path in self.pending())
 
     def write_settings(self, store, reader, photo, payload, n=None, *, batch=False):
         self.require()

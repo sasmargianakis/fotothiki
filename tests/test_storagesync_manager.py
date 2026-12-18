@@ -1001,6 +1001,22 @@ def test_check_storage_reports_in_plain_words(qapp, world):
 # ---------------------------------------------------------------------------------------------
 # Settings, login, secrets, shutdown
 # ---------------------------------------------------------------------------------------------
+def test_gently_is_saved_and_followed_by_a_running_sync(qapp, world, monkeypatch):
+    engines = []
+    make = sc.make_engine
+    monkeypatch.setattr(sc, "make_engine", lambda *a, **kw: engines.append(make(*a, **kw)) or engines[-1])
+    w = world()
+    w.start_empty(qapp, {"a.jpg": b"a"})
+    engine = engines[-1]
+    assert engine.preview_limit() == engine.preview_workers
+    w.m.set_gentle_previews(True)  # while the engine works on its own copy of the settings
+    assert sc.StorageConfig.load().gentle_previews and w.m.config.gentle_previews
+    assert engine.preview_limit() == 1
+    w.m.set_gentle_previews(False)
+    assert engine.preview_limit() == engine.preview_workers
+    assert w.m.most_preview_renders() == sc.most_preview_renders()
+
+
 def test_settings_are_saved_and_used_by_the_next_sync(qapp, world):
     w = world()
     w.start_empty(qapp, {"a.jpg": b"a"})

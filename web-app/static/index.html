@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#161819">
+<title>Fotothiki</title>
+<link rel="manifest" href="/static/site.webmanifest" crossorigin="use-credentials">
+<link rel="icon" type="image/png" href="/static/icon-256.png">
+<link rel="apple-touch-icon" href="/static/icon-256.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="/static/style.css">
+<script data-cfasync="false" defer src="/static/app.js"></script>
+<body>
+<form id="login" hidden>
+  <div class="brand"><img src="/static/icon-256.png" alt="">Fotothiki</div>
+  <h1>Open your library</h1>
+  <label>Owner password<input type="password" id="password" autocomplete="current-password" required></label>
+  <label>Authenticator code, if enabled<input id="code" inputmode="numeric" autocomplete="one-time-code"></label>
+  <button class="primary">Sign in</button>
+</form>
+<div id="shell" hidden>
+  <aside><div class="brand"><img src="/static/icon-256.png" alt=""><div>Fotothiki <small id="version"></small></div></div><nav></nav></aside>
+  <main><header></header><section></section></main>
+</div>
+<dialog></dialog>
+<div id="notice" role="status" hidden></div>
+</body></html>
