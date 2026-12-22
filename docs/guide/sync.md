@@ -3,8 +3,9 @@
 [User guide](README.md) › Sync
 
 Sync keeps your library the same on this computer, one other computer and one external drive, without a
-cloud service in between. It needs [Unison](https://www.cis.upenn.edu/~bcpierce/unison/) and OpenSSH;
-the details are in [Backup and Sync](../backup-and-sync.md). A sync is not a backup: a photo deleted on one
+cloud service in between. It needs [Unison](https://www.cis.upenn.edu/~bcpierce/unison/) and OpenSSH
+(on Windows, Unison comes with the installer and OpenSSH is part of Windows). A sync with a Windows
+computer is started from that computer. The details are in [Backup and Sync](../backup-and-sync.md). A sync is not a backup: a photo deleted on one
 side is deleted on the other too (after you see the preview, and kept 30 days). Keep a [backup](backup.md)
 as well.
 

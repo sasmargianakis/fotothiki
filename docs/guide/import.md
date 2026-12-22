@@ -38,7 +38,8 @@ the grid keeps showing the progress.
 
 ### 4. Done
 
-**Show photos** opens the new folder; **Eject card** makes the card safe to take out.
+**Show photos** opens the new folder; **Eject card** makes the card safe to take out. On Windows there is no such button: use
+Safely Remove Hardware in the taskbar before taking the card out.
 
 ![Import finished](../images/guide/import-done.jpg)
 

@@ -74,7 +74,7 @@ natively on Wayland has not been tested here.
 The People feature needs two small models, 38 MB in all (YuNet for finding faces, SFace for telling
 them apart).
 
-- The AppImage and the macOS app already contain them.
+- The AppImage, the macOS app and the Windows installer already contain them.
 - With pip or pipx, run once:
 
   ```bash
@@ -192,8 +192,9 @@ phone's camera photos and the library on the storage stay.
 
 ## Optional tools
 
-None of these ships with Fotothiki. Without one, the feature that needs it is unavailable and the rest
-of the app works as usual.
+With the AppImage, pip and the macOS app, none of these ships with Fotothiki; the Windows installer
+brings restic and Unison. Without one, the feature that needs it is unavailable and the rest of the app
+works as usual.
 
 | Tool | Needed for | What the app says without it |
 |---|---|---|
@@ -243,16 +244,17 @@ useful if you come back:
 | Edits, tags, face names | `.fotothiki` folders inside your photo folders |
 | Sync holding folder | `.fotothiki-held` in the library root (and on a sync drive) |
 | Settings | Linux: `~/.config/fotothiki/`. macOS: `~/Library/Application Support/fotothiki/`. Windows: `%APPDATA%\Fotothiki` |
-| Cache (thumbnails, indexes, face models, restic cache) | Linux: `~/.cache/fotothiki/`. macOS: `~/Library/Caches/fotothiki/`. Windows: `%LOCALAPPDATA%\Fotothiki` |
+| Cache (thumbnails, indexes, face models, restic cache) | Linux: `~/.cache/fotothiki/`. macOS: `~/Library/Caches/fotothiki/`. Windows: `%LOCALAPPDATA%\Fotothiki\Cache` |
 | Unison state | `~/.fotothiki-sync`. Windows: `%APPDATA%\Fotothiki\sync` |
-| Saved passwords | macOS Keychain or the Linux system keyring, service name `fotothiki`; or `secrets.json` in the settings folder. On Windows the storage login is kept in the settings folder, protected for your Windows account |
+| Saved passwords | macOS Keychain or the Linux system keyring, service name `fotothiki`; or `secrets.json` in the settings folder. On Windows: `secrets.dpapi` in the settings folder, protected for your Windows account |
 | macOS preferences | a file under `~/Library/Preferences` |
 
 You can delete the settings, cache and Unison state folders safely. Deleting the settings folder also
 removes the app's own SSH key and the saved server keys, the list of folders you marked for backup, and the
 Sync and gallery settings. It does not remove your backups on the server.
 
-To remove saved passwords from the keyring, the account names are `repository-password` and
+On Windows, deleting the settings folder removes the saved passwords. To remove saved passwords from a
+keyring on macOS or Linux, the account names are `repository-password` and
 `gallery-upload-key@https://<your server>`:
 
 ```bash

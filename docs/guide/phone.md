@@ -161,8 +161,16 @@ Open **Storage**, then **Camera uploads**.
 - **Automatic scan** is **Off** until you turn it on. See [Automatic uploads](#automatic-uploads).
 
 So you can take 100 photos, delete the 20 you don't want in your gallery, then press **Scan and upload** to
-send the other 80. Keep Fotothiki open while it works. **Stop after current file** stops it; what was sent
-stays on the storage.
+send the other 80.
+
+While an upload you started is running, the page shows **Uploading 12 of 412**, a bar for the whole upload,
+the number verified, duplicates and failed, and, after a few files have been sent, the time left (such as
+**About 5 minutes left**). Below are the current file, its step (**Preparing**, **Sending** or **Checking the
+upload**) and the speed. A notification shows the same count and speed. You can turn off the screen or leave
+Fotothiki; the upload keeps running.
+
+**Stop after current file** changes at once to **Stopping after this file…** and **No new file will be
+started**. The file in hand is still finished and checked, and the rest stays on the phone for the next upload.
 
 The first time, Android asks for access to your photos (and videos, if you include them). Allow access to
 all of them: with access to selected photos only, a scan can't run. Fotothiki uploads each file exactly as

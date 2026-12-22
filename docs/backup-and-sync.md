@@ -1,7 +1,8 @@
 # Backup and Sync
 
-Backup and Sync are optional. They need tools that Fotothiki does not ship
-([docs/install.md](install.md#optional-tools)) and a server or computer of your own. Both can run for a long
+Backup and Sync are optional. They need extra tools (restic, Unison and OpenSSH; see
+[docs/install.md](install.md#optional-tools)) and a server or computer of your own. On Windows, restic and
+Unison come with the installer and OpenSSH is part of Windows. Both can run for a long
 time; the app keeps the computer awake while they run.
 
 Step-by-step screenshots are in the user guide: [Backup](guide/backup.md) and [Sync](guide/sync.md).
@@ -53,7 +54,7 @@ with a particular provider until you have tried a backup and a restore.
 
 **The backup password.** restic encrypts everything with it. Every computer that uses the same backup needs
 it. It is kept in the macOS Keychain, the Linux system keyring or, without them, an unencrypted file in
-the settings folder (see [Credentials](data-and-privacy.md#credentials)). **It cannot be recovered.** If you
+the settings folder; on Windows, in a file protected for your Windows account (see [Credentials](data-and-privacy.md#credentials)). **It cannot be recovered.** If you
 lose it, the backup cannot be read by anyone. Keep a copy in a password manager or on paper.
 
 ### What gets backed up
@@ -103,6 +104,9 @@ the right direction. If a file was deleted on one side, it is deleted on the oth
 
 You need on the other computer: an SSH server that you can log in to, Unison 2.52 or newer, and the library
 folder. It can be a Linux or macOS computer. This computer needs Unison 2.52 or newer as well.
+
+If one of the two is a Windows computer, set up and start the sync there: a sync is started from the Windows
+computer, and another computer cannot start one towards it.
 
 1. Open Sync (the arrows button in the left rail). In Settings, choose this computer's library folder.
 2. Choose *The other computer*. Enter its name or address (anything `ssh` can reach: a local name, a
@@ -170,4 +174,4 @@ After setting up Sync, People may offer to take over the other computer's face s
 ### Things to know
 
 - Run Sync from the app, not Unison by hand, on the same library. The app keeps Unison's state in
-  `~/.fotothiki-sync`, not `~/.unison`.
+  `~/.fotothiki-sync` (on Windows `%APPDATA%\Fotothiki\sync`), not `~/.unison`.

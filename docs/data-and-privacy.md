@@ -1,13 +1,14 @@
 # Data and privacy
 
 This page lists what Fotothiki stores, where, and what can leave your computer. It was written from the
-source code of version 2.0.0; the section on [the Android app](#the-android-app) from version 2.3.0. If you find a difference, please report it (see [SECURITY.md](../SECURITY.md)
+source code of version 2.0.0; the section on [the Android app](#the-android-app) from version 2.3.0, and the Windows details from 2.4.0. If you find a difference, please report it (see [SECURITY.md](../SECURITY.md)
 for anything that affects safety).
 
 In short: the app does not collect usage data, has no telemetry and does not check for updates. It makes
 network connections only when you ask for them: Backup, Sync, Shared galleries, and the one-time model
 download. The only network code in the source is the model download (`core/models.py`) and the gallery
-client (`core/galleryclient.py`); Backup and Sync run the programs `ssh`, `sftp`, `restic` and `unison`.
+client (`core/galleryclient.py`); Backup and Sync run the programs `ssh`, `sftp`, `restic` and `unison`
+(on Windows the app does the `sftp` part itself).
 
 ## Where things are stored
 
@@ -43,6 +44,7 @@ Settings folder (override with the environment variable `FOTOTHIKI_CONFIG_DIR`):
 |---|---|
 | Linux | `$XDG_CONFIG_HOME/fotothiki`, normally `~/.config/fotothiki` |
 | macOS | `~/Library/Application Support/fotothiki` |
+| Windows | `%APPDATA%\Fotothiki` |
 
 It holds:
 
@@ -55,8 +57,10 @@ It holds:
 | `export_presets.json` | Your export size presets |
 | `import_ledger.json` | What was imported from cards before, so the same card can be imported again safely |
 | `ssh/` | The app's own SSH key (`id_ed25519`, without passphrase), its public key and `known_hosts` (see below) |
-| `secrets.json` | Only if no system keyring is used (see [Credentials](#credentials)) |
-| `fotothiki.conf` (Linux) | Window settings, mapped folders, favourites |
+| `secrets.json` | Only on Linux or macOS, if no system keyring is used (see [Credentials](#credentials)) |
+| `secrets.dpapi` (Windows) | Saved passwords and keys, protected for your Windows account |
+| `fotothiki.conf` (Linux), `settings.ini` (Windows) | Window settings, mapped folders, favourites |
+| `sync/unison/` (Windows) | Unison's state (see [Other places](#other-places)) |
 
 On macOS the window settings, mapped folders and favourites are in a preferences file under
 `~/Library/Preferences` instead.
@@ -64,8 +68,8 @@ On macOS the window settings, mapped folders and favourites are in a preferences
 ### Cache
 
 Cache folder (override with `FOTOTHIKI_CACHE_DIR`): Linux `$XDG_CACHE_HOME/fotothiki`, normally
-`~/.cache/fotothiki`; macOS `~/Library/Caches/fotothiki`. Everything here can be recreated, so it is safe
-to delete, with the exceptions noted.
+`~/.cache/fotothiki`; macOS `~/Library/Caches/fotothiki`; Windows `%LOCALAPPDATA%\Fotothiki\Cache`.
+Everything here can be recreated, so it is safe to delete, with the exceptions noted.
 
 | File or folder | Content |
 |---|---|
@@ -92,7 +96,7 @@ removes them. The names you typed stay in the sidecars.
 
 | What | Where |
 |---|---|
-| Unison's state (archives of past syncs) | `~/.fotothiki-sync/unison`. The app never uses `~/.unison`. |
+| Unison's state (archives of past syncs) | `~/.fotothiki-sync/unison`; on Windows `%APPDATA%\Fotothiki\sync\unison`. The app never uses `~/.unison`. |
 | The app's SSH key and trusted server keys | `<settings folder>/ssh/`. The app never reads or changes `~/.ssh`. |
 | Passwords and keys | See below. |
 
@@ -111,15 +115,17 @@ Where the secrets go:
 1. **macOS:** the Keychain, under the service name `fotothiki`.
 2. **Linux:** the Secret Service (GNOME Keyring, KDE Wallet and others) through the `secret-tool` program,
    if it is installed and a keyring is running.
-3. **Otherwise:** a JSON file `secrets.json` in the settings folder. The app creates it so that only your
+3. **Windows:** the file `secrets.dpapi` in the settings folder. Each value is protected with Windows' data
+   protection (DPAPI), so only your Windows account can read it.
+4. **Otherwise, on Linux and macOS:** a JSON file `secrets.json` in the settings folder. The app creates it so that only your
    user account can read it (permissions 0600). **It is not encrypted.** It can be read by your user
    account and by any program that runs as you, and it will be in any backup of your home folder.
    If you cannot accept that on a shared or unsafe computer, install `secret-tool` and a keyring, or do not
    use Backup and Shared galleries on it.
 
 If the system store fails (for example no keyring is running), the app falls back to the file. The backup
-dialog says where the backup password is kept ("the macOS Keychain", "the system keyring" or "a private file
-in the settings folder"). The gallery upload key goes to the same place.
+dialog says where the backup password is kept ("the macOS Keychain", "the system keyring", "Windows'
+protection for your account" or "a private file in the settings folder"). The gallery upload key goes to the same place.
 
 Passwords are not put on command lines. They go to the helper programs through their input or environment.
 
@@ -256,6 +262,9 @@ settings). For camera uploads, asked the first time you use them: access to phot
 (`READ_MEDIA_IMAGES` and `READ_MEDIA_VIDEO`, or `READ_EXTERNAL_STORAGE` before Android 13) and to their
 location data (`ACCESS_MEDIA_LOCATION`, so that Android hands over the original file unchanged). And
 `RECEIVE_BOOT_COMPLETED`, so that automatic uploads you turned on continue after the phone restarts.
+An upload you start yourself runs as a foreground service that keeps the phone awake
+(`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `WAKE_LOCK`) and shows a notification
+(`POST_NOTIFICATIONS`, asked on Android 13 or newer).
 `MANAGE_EXTERNAL_STORAGE` and `WRITE_EXTERNAL_STORAGE` belong to the 2.1.0 phone library, which the app no
 longer opens; it doesn't ask for them.
 

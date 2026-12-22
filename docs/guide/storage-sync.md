@@ -256,6 +256,8 @@ doesn't show this choice.
 
 ## Limits to know
 
+- **On Windows**, files whose names Windows cannot hold (a `:` or `?` in the name, a name that ends in a
+  dot, two names that differ only in capital letters) stay on the storage untouched. The sync says how many.
 - **WebDAV** starts an interrupted file again. If another computer adds a file just as an empty
   folder is removed, its new file can go missing on the storage. Run **Check the storage…** on the
   computer that added it. Some servers also allow two new files of the same name through at once.

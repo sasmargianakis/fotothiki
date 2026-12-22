@@ -5,7 +5,7 @@
 Name a face once and Fotothiki suggests the same person in your other photos. Faces are found and compared
 on this computer; no photo is sent anywhere. See [Data and privacy](../data-and-privacy.md).
 
-The AppImage and the macOS app carry the two small face models. With a pip install, run `fotothiki --fetch-models` once
+The AppImage, the macOS app and the Windows installer carry the two small face models. With a pip install, run `fotothiki --fetch-models` once
 first; see [Install](../install.md#face-models-people).
 
 ## Name a face, step by step

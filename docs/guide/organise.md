@@ -47,7 +47,7 @@ appears afterwards.
 ## Folders
 
 Right-click a folder in the list for its menu: **New folder…**, **Rename…**, **Cut folder** (then *Paste
-folder here* on another folder, or Ctrl + V), **Add to favorites**, **Show in file manager**, **Refresh**
+folder here* on another folder, or Ctrl + V), **Add to favorites**, **Show in file manager** (**Show in Explorer** on Windows), **Refresh**
 (to see changes made outside the app), **Find duplicates…** and **Move to Trash…**.
 
 ![A folder's right-click menu](../images/guide/dup-00-menu.jpg)

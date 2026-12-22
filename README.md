@@ -2,7 +2,7 @@
 
 <img src="src/fotothiki/data/icon-256.png" width="104" height="104" align="left" hspace="12" alt="Fotothiki icon">
 
-Fotothiki (Greek Φωτοθήκη, "photo library") is a Lightroom alternative for Linux and macOS. It gives you
+Fotothiki (Greek Φωτοθήκη, "photo library") is a Lightroom alternative for Linux, macOS and Windows. It gives you
 the tools most photographers use every day in one app: browse and organise, develop RAW and JPEG, crop and
 straighten, remove spots, tag photos and people, export, share galleries with clients, back up to your own
 storage, and keep two computers in sync.
@@ -144,6 +144,9 @@ fotothiki
 
 macOS: unzip `Fotothiki-<version>-macOS-arm64.zip`, move `Fotothiki.app` to Applications, then follow the
 first-start steps for an unsigned app in [docs/install.md](docs/install.md#macos).
+
+Windows: run `Fotothiki-<version>-windows-x64-setup.exe`. It is not signed, so see
+[docs/install.md](docs/install.md#windows) for the first start.
 
 Android: download `Fotothiki-<version>-android-arm64.apk` on the phone and open it. See
 [docs/install.md](docs/install.md#android).
