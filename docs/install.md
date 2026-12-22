@@ -254,8 +254,9 @@ removes the app's own SSH key and the saved server keys, the list of folders you
 Sync and gallery settings. It does not remove your backups on the server.
 
 On Windows, deleting the settings folder removes the saved passwords. To remove saved passwords from a
-keyring on macOS or Linux, the account names are `repository-password` and
-`gallery-upload-key@https://<your server>`:
+keyring on macOS or Linux, the account names are `repository-password`,
+`gallery-upload-key@https://<your server>` and, if you used them, the
+[Storage sync and web server names](data-and-privacy.md#credentials):
 
 ```bash
 # macOS
