@@ -4,7 +4,10 @@ and only keeps the last queued task of a kind, so only one fetch may be outstand
 from __future__ import annotations
 
 import hashlib
+import os
 import re
+import stat
+import time
 from collections import Counter, deque
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -54,6 +57,57 @@ def _discard(path: Path) -> None:
         pass
 
 
+FETCHED_LIMIT = 4 * 1024**3  # bytes of brought originals the cache keeps from one session to the next
+
+
+def _used(path: Path) -> None:
+    """Mark a brought original as used now: the ones unused for longest leave the cache first. Only its
+    access time is set: its modified time is the photo's own, and stands in for a missing date taken."""
+    try:
+        os.utime(path, (time.time(), os.lstat(path).st_mtime))
+    except OSError:
+        pass
+
+
+def trim_fetched(limit: int = FETCHED_LIMIT, folder: Path | None = None) -> int:
+    """Keep the originals brought from the storage within ``limit`` bytes: remove the ones unused for longest,
+    never one that is in use now. Returns the bytes removed. These are cache copies in the cache folder only;
+    the originals stay on the storage, and a removed one is brought again when it is needed."""
+    folder = cache_dir() / "fetched" if folder is None else folder
+    in_use = cloud.fetched_files()
+    found: list[tuple[float, int, Path]] = []
+    total = 0
+    for top, dirs, names in os.walk(folder, followlinks=False):
+        for name in names:
+            path = Path(top) / name
+            try:
+                info = os.lstat(path)
+            except OSError:
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            total += info.st_size
+            if path not in in_use:
+                found.append((info.st_atime, info.st_size, path))
+    removed = 0
+    for _, size, path in sorted(found, key=lambda item: (item[0], str(item[2]))):
+        if total - removed <= limit:
+            break
+        try:
+            fsutil.remove_file(path)
+        except OSError:
+            continue
+        removed += size
+        parent = path.parent
+        while parent != folder and folder in parent.parents:
+            try:
+                parent.rmdir()  # only when empty
+            except OSError:
+                break
+            parent = parent.parent
+    return removed
+
+
 class Batch:
     def __init__(self, paths: Iterable[Path], progress: Callable[[str], None],
                  ready: Callable[[dict[Path, str]], None]):
@@ -72,6 +126,7 @@ class Originals:
         self.queue: deque[Batch] = deque()
         self.pending: tuple[Path, Path, Path] | None = None
         storage.taskFinished.connect(self.finished)
+        trim_fetched()
 
     def start(self, batch: Batch) -> None:
         if not batch.paths:
@@ -108,6 +163,7 @@ class Originals:
             if dest.is_file() and not is_version(dest, preview):
                 _discard(dest)  # a cached copy of another version: brought again
             if dest.is_file():
+                _used(dest)
                 cloud.set_fetched(path, dest)
                 self.changed(path)
             elif not self.storage.config.enabled:
@@ -131,8 +187,10 @@ class Originals:
             _discard(dest)  # the storage had another version by then: never cached as this one
             ok = False
         if ok and dest.is_file() and cloud.preview_of(path) == preview:
+            _used(dest)
             cloud.set_fetched(path, dest)
             self.changed(path)
+            trim_fetched()
         elif not path.is_file():
             self.queue[0].missing[path] = FAILED
         self._next()

@@ -12,6 +12,12 @@
   that differ only in capital letters) stay on the storage untouched. The sync says how many.
 - A sync between computers is started from the Windows computer; another computer cannot start one towards it.
 
+### Desktop
+
+- A computer that keeps previews only no longer fills its disk with the originals it brings from the storage
+  to show or export a photo. It keeps the most recently used 4 GB of them in the cache and removes older ones.
+- The warning under an S3 address that starts with `http://` now says what is exposed: your photos, not the login.
+
 ### Android
 
 - **Camera uploads** keep running when the screen turns off. Before, a manual upload stopped after one or

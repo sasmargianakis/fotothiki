@@ -1428,7 +1428,9 @@ class StorageSync(QObject):
                 address = cfg.s3.endpoint if kind == sc.KIND_S3 else cfg.webdav.url if kind == sc.KIND_WEBDAV else ""
                 if address.lower().startswith("http://"):
                     lines.append(TestLine(
-                        "warn", "The address starts with http://, so the login travels unprotected",
+                        "warn",
+                        "The address starts with http://, so "
+                        + ("your photos travel" if kind == sc.KIND_S3 else "the login travels") + " unprotected",
                         "Use https:// if the server offers it.",
                     ))  # fmt: skip
                 try:

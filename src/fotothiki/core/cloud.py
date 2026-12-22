@@ -89,6 +89,12 @@ def set_fetched(path: Path | str, original: Path | str | None) -> None:
             _fetched[_key(path)] = Path(original)
 
 
+def fetched_files() -> set[Path]:
+    """Every brought original that is in use now (the cache never removes one of these)."""
+    with _lock:
+        return set(_fetched.values())
+
+
 def is_cloud(path: Path | str) -> bool:
     """True for a photo shown from its preview: its original is not at its path on this computer."""
     key = _key(path)
@@ -197,6 +203,6 @@ def is_cloud_folder(folder: Path | str) -> bool:
 
 
 __all__ = [
-    "fetched", "is_cloud", "refusal", "is_cloud_folder", "only_here_as_previews", "original_path", "photos_in", "preview_of", "root", "set_fetched", "set_shown", "source_of",
+    "fetched", "fetched_files", "is_cloud", "refusal", "is_cloud_folder", "only_here_as_previews", "original_path", "photos_in", "preview_of", "root", "set_fetched", "set_shown", "source_of",
     "subfolders",
 ]  # fmt: skip

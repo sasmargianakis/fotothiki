@@ -42,6 +42,8 @@ S3, SFTP, WEBDAV = 0, 1, 2  # the segments of the kind of storage
 KINDS = (sc.KIND_S3, sc.KIND_SFTP, sc.KIND_WEBDAV)
 MARKS = {"ok": ("✓", "ok", ""), "warn": ("!", "warn", "warn"), "info": ("–", "dim", "dim"), "bad": ("✕", "bad", "bad")}
 HTTP_WARNING = "The address starts with http://, so the login travels unprotected"
+# S3 signs each request and never sends the secret key, so there it is the photos that are exposed.
+S3_HTTP_WARNING = "The address starts with http://, so your photos travel unprotected"
 HTTP_DETAIL = "Use https:// if the server offers it."
 HTTP_ACCEPT = "Send the login over http:// anyway (only on a network you trust)"
 
@@ -303,7 +305,7 @@ class SetupDialog(_StorageDialog):
         self.s3_region = self._edit(text="us-east-1")
         self.s3_style = SegmentedControl(["Bucket in the path", "Bucket in the host name"], 0)
         self.s3_style.currentChanged.connect(self._edited)
-        self.s3_http = _wrapped(f"{HTTP_WARNING}. {HTTP_DETAIL}", "warn")
+        self.s3_http = _wrapped(f"{S3_HTTP_WARNING}. {HTTP_DETAIL}", "warn")
         self.s3_http.setVisible(False)
         self.more_button = self._plain_button("▸ More: region, address style")
         self.more_button.setObjectName("link")

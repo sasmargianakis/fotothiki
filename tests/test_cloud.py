@@ -202,3 +202,68 @@ def test_a_fetched_original_of_another_version_is_never_cached(scene, tmp_path, 
     shutil.copyfile(red, asked[1])
     queue.finished("fetch", True, "")
     assert cloud.fetched(photo) == asked[1] and asked[1].read_bytes() == red.read_bytes()
+
+
+def _brought(folder, name, size, age):
+    """A brought original of ``size`` bytes, last used ``age`` seconds ago."""
+    import os
+    import time
+
+    path = folder / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x" * size)
+    when = time.time() - age
+    os.utime(path, (when, 1_000_000))  # used then; the photo's own date is far older
+    return path
+
+
+def test_the_cache_of_brought_originals_stays_within_its_limit(tmp_path):
+    """The ones unused for longest go first; nothing outside the folder is touched."""
+    from fotothiki.originals import trim_fetched
+
+    folder = tmp_path / "cache" / "fetched"
+    oldest = _brought(folder, "a/Trips/one.jpg", 400, 300)
+    middle = _brought(folder, "b/Trips/two.jpg", 400, 200)
+    newest = _brought(folder, "b/Trips/three.jpg", 400, 100)
+    outside = _brought(tmp_path / "cache", "thumbs/t.jpg", 4000, 900)
+    cloud.set_shown(None, {})
+    assert trim_fetched(1200, folder) == 0  # within the limit: nothing goes
+    assert trim_fetched(900, folder) == 400
+    assert not oldest.exists() and middle.is_file() and newest.is_file() and outside.is_file()
+    assert not (folder / "a").exists()  # its emptied folders go with it
+    assert trim_fetched(0, folder) == 800
+    assert folder.is_dir() and not any(folder.iterdir()) and outside.is_file()
+    assert trim_fetched(0, tmp_path / "nothing-here") == 0
+
+
+def test_a_brought_original_in_use_is_never_removed(scene, tmp_path):
+    from fotothiki.originals import trim_fetched
+
+    root, _ = scene
+    folder = tmp_path / "cache" / "fetched"
+    used = _brought(folder, "a/Trips/away.jpg", 500, 900)  # the oldest, but shown now
+    idle = _brought(folder, "b/idle.jpg", 500, 10)
+    link = folder / "c" / "link.jpg"
+    link.parent.mkdir()
+    try:
+        link.symlink_to(root / "Trips/here.jpg")
+    except OSError:
+        link = None  # no links on this system
+    cloud.set_fetched(root / "Trips/away.jpg", used)
+    try:
+        assert trim_fetched(0, folder) == 500
+        assert used.is_file() and not idle.exists()
+        assert (root / "Trips/here.jpg").is_file()  # a link is neither followed nor counted
+        assert link is None or link.is_symlink()
+    finally:
+        cloud.set_fetched(root / "Trips/away.jpg", None)
+
+
+def test_using_a_brought_original_keeps_its_own_date(tmp_path):
+    from fotothiki import originals
+
+    path = _brought(tmp_path, "one.jpg", 10, 5000)
+    before = path.stat()
+    originals._used(path)
+    after = path.stat()
+    assert after.st_mtime == before.st_mtime == 1_000_000 and after.st_atime > before.st_atime

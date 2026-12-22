@@ -95,7 +95,7 @@ Everything here can be recreated, so it is safe to delete, with the exceptions n
 | `models/` | The face models, if you ran `--fetch-models`. Deleting them means running it again. |
 | `restic/` | restic's own cache |
 | `other-scan/` | A copy of the other computer's face index, while you take it over |
-| `fetched/` | Originals that Storage sync brought from the storage to show or export a photo not kept here |
+| `fetched/` | Originals that Storage sync brought from the storage to show or export a photo not kept here. The app keeps the most recently used 4 GB and removes older ones. |
 
 **The face index (`faces.sqlite`).** For each photo the app has looked at, it stores the photo's path,
 size and date, and for each face it found: the frame around the face, a detection score, the name you gave
