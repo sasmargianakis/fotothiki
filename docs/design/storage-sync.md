@@ -39,7 +39,7 @@ that enforces it and the test that proves it.
   2024/Crete/.fotothiki/IMG_0412.ARW.json   the settings files (edits, faces, tags), as on the disk
   .fotothiki-storage/
     format.json                         format version and the library's identity; written once
-    devices/<device id>/device.json     name, kind of device, app version, last sync, what it has read
+    devices/<device id>/device.json     name, last sync, what it has read, whether it keeps previews
     log/<device id>/00000042.jsonl.gz   that device's change records, in numbered files that never change
     index/<device id>/<name>.jsonl.gz   the whole library's state at one moment, for joining quickly
     previews/<ab>/<fingerprint>.png     a phone-sized picture of each photo, without edits
@@ -139,7 +139,7 @@ Full-size export and 100 % zoom always use the original.
 ## 4. What each device remembers
 
 A small database outside the library, in the app's settings folder
-(`storage-sync/<library id>/state.sqlite`). It is never inside the library folder, so neither the
+(`storage-sync/state.sqlite`). It is never inside the library folder, so neither the
 computer-to-computer Sync nor Backup can copy it to another device.
 
 | Table | Holds |
