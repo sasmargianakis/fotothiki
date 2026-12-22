@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .core import cloud
 from .core.paths import cache_dir
+from .core import fsutil
 
 OFF = "storage sync is off"
 FAILED = "the storage could not provide the original photos"
@@ -44,6 +45,13 @@ def is_version(file: Path, preview: Path) -> bool:
     except OSError:
         return False
     return h.hexdigest() == preview.stem
+
+
+def _discard(path: Path) -> None:
+    try:
+        fsutil.remove_file(path)
+    except FileNotFoundError:
+        pass
 
 
 class Batch:
@@ -98,7 +106,7 @@ class Originals:
             rel = path.relative_to(root).as_posix()
             dest = cache_dir() / "fetched" / preview.stem / rel
             if dest.is_file() and not is_version(dest, preview):
-                dest.unlink(missing_ok=True)  # a cached copy of another version: brought again
+                _discard(dest)  # a cached copy of another version: brought again
             if dest.is_file():
                 cloud.set_fetched(path, dest)
                 self.changed(path)
@@ -120,7 +128,7 @@ class Originals:
         path, preview, dest = self.pending
         self.pending = None
         if ok and dest.is_file() and not is_version(dest, preview):
-            dest.unlink(missing_ok=True)  # the storage had another version by then: never cached as this one
+            _discard(dest)  # the storage had another version by then: never cached as this one
             ok = False
         if ok and dest.is_file() and cloud.preview_of(path) == preview:
             cloud.set_fetched(path, dest)

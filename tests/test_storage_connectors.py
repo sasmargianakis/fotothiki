@@ -3,6 +3,7 @@
 import errno
 import io
 import os
+import sys
 import threading
 import time
 import unicodedata
@@ -10,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from fotothiki.core import fsutil
 from fotothiki.core.storage import folder as folder_module
 from fotothiki.core.storage.base import (
     AREA,
@@ -39,6 +41,16 @@ from storage_servers import (  # noqa: F401  (session fixtures: S3 on MinIO, Web
 )
 
 OLD_NS = 1_000_000_000 * 10**9
+
+
+def dir_link(link, target):
+    """A link to a folder: a symlink; on Windows a junction (a symlink there needs a privilege most users lack)."""
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
 
 
 @pytest.fixture(params=["folder", "memory", "s3", "webdav", "sftp"])
@@ -902,10 +914,11 @@ def test_resume_offset_is_zero_where_uploads_cannot_continue(root):
 
 def test_folder_stamp_is_size_and_mtime_ns_and_modified_is_mtime(root, disk):
     put(disk, "a.jpg", b"12345")
-    os.utime(root / "a.jpg", ns=(OLD_NS, OLD_NS + 123))
+    extra = 100 if sys.platform == "win32" else 123  # Windows keeps file times in steps of 100 ns
+    os.utime(root / "a.jpg", ns=(OLD_NS, OLD_NS + extra))
     entry = disk.stat("a.jpg")
-    assert entry.stamp == Stamp(5, str(OLD_NS + 123))
-    assert entry.modified == pytest.approx((OLD_NS + 123) / 1e9)
+    assert entry.stamp == Stamp(5, str(OLD_NS + extra))
+    assert entry.modified == pytest.approx((OLD_NS + extra) / 1e9)
     listed = next(iter(disk.list()))
     assert listed.stamp == entry.stamp and listed.modified == entry.modified
 
@@ -926,29 +939,31 @@ def test_folder_symlinks_inside_the_storage_are_not_seen(root, disk, tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "secret.jpg").write_bytes(b"secret")
-    (root / "folder_link").symlink_to(outside, target_is_directory=True)
-    (root / "file_link").symlink_to(outside / "secret.jpg")
-    (root / "dangling").symlink_to(tmp_path / "nowhere")
+    dir_link(root / "folder_link", outside)
+    if sys.platform != "win32":  # file symlinks need a privilege on Windows
+        (root / "file_link").symlink_to(outside / "secret.jpg")
+        (root / "dangling").symlink_to(tmp_path / "nowhere")
     put(disk, "real.jpg")
     assert tree(disk) == {"real.jpg": False}
     assert tree(disk, "", recursive=True) == {"real.jpg": False}
     assert tree(disk, "folder_link", recursive=True) == {}
     assert disk.stat("folder_link") is None
-    assert disk.stat("file_link") is None
-    assert disk.stat("dangling") is None
-    with pytest.raises(NotFound):
-        list(disk.read("file_link"))
-    assert disk.delete("file_link") is False
+    if sys.platform != "win32":
+        assert disk.stat("file_link") is None
+        assert disk.stat("dangling") is None
+        with pytest.raises(NotFound):
+            list(disk.read("file_link"))
+        assert disk.delete("file_link") is False
     assert disk.remove_folder("folder_link") is True
     assert (outside / "secret.jpg").read_bytes() == b"secret"
-    assert os.path.islink(root / "folder_link")
+    assert fsutil.is_link(root / "folder_link")
 
 
 def test_folder_never_goes_out_through_a_linked_folder(root, disk, tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "secret.jpg").write_bytes(b"secret")
-    (root / "link").symlink_to(outside, target_is_directory=True)
+    dir_link(root / "link", outside)
     put(disk, "mine.jpg", b"mine")
     attempts = [
         lambda: put(disk, "link/new.jpg"),
@@ -976,11 +991,12 @@ def test_folder_never_goes_out_through_a_linked_folder(root, disk, tmp_path):
 
 def test_folder_a_link_back_inside_the_root_is_also_not_listed(root, disk):
     put(disk, "a/b.jpg")
-    (root / "again").symlink_to(root / "a", target_is_directory=True)
+    dir_link(root / "again", root / "a")
     assert set(tree(disk, "", recursive=True)) == {"a", "a/b.jpg"}
     assert disk.stat("again") is None
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a file symlink needs a privilege on Windows")
 def test_folder_writing_over_a_link_replaces_the_link_not_its_target(root, disk, tmp_path):
     outside = tmp_path / "outside.jpg"
     outside.write_bytes(b"keep me")
@@ -1012,7 +1028,7 @@ def test_folder_abort_unfinished_does_not_follow_links(root, disk, tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / f"x{PART_SUFFIX}").write_bytes(b"not ours")
-    (root / "link").symlink_to(outside, target_is_directory=True)
+    dir_link(root / "link", outside)
     assert disk.abort_unfinished("") == 0
     assert (outside / f"x{PART_SUFFIX}").exists()
 
@@ -1084,7 +1100,10 @@ def test_folder_a_real_file_system_error_is_mapped(root, disk):
     put(disk, "file", b"x")
     with pytest.raises(StorageError) as caught:
         disk.make_folder("file/inside")
-    assert type(caught.value) is StorageError
+    if sys.platform == "win32":  # Windows says "not found" for a folder under a file
+        assert isinstance(caught.value, (StorageError, NotFound))
+    else:
+        assert type(caught.value) is StorageError
     assert str(root) not in caught.value.message
 
 

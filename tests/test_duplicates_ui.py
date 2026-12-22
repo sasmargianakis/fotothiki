@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from duplicates_support import make_scene, save
 from import_support import fake_raw
+from link_support import link_file
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 
@@ -702,7 +703,7 @@ def test_a_symlink_is_not_a_copy_of_its_target(qapp, state, tmp_path, make_windo
     lib = tmp_path / "lib"
     target = lib / "Z.jpg"
     save(target, seed=1)
-    (lib / "A.jpg").symlink_to(target.name)
+    link_file(lib / "A.jpg", target.name)
     page, manager = scan_via_menu(qapp, make_window(lib), state)
     page.move_button.click()
     wait_until(qapp, lambda: not manager.moving)
@@ -725,7 +726,7 @@ def test_symlink_substitution_after_scanning_spares_the_photo_and_edits(
     page, manager = scan_via_menu(qapp, make_window(lib), state)
     link, target = (keeper, marked) if replace_keeper else (marked, keeper)
     link.rename(tmp_path / "saved.jpg")
-    link.symlink_to(target.name)
+    link_file(link, target.name)
     page.move_button.click()
     wait_until(qapp, lambda: not manager.moving)
     assert fake_trash.moved == [lib / "f0/x1_copy.jpg"]
@@ -736,6 +737,8 @@ def test_symlink_substitution_after_scanning_spares_the_photo_and_edits(
 def test_a_symlink_swapped_in_during_the_final_hash_cannot_be_a_keeper(
         qapp, state, tmp_path, make_window, asked, fake_trash, monkeypatch):
     lib = identical_folder(tmp_path, folders=1, per=1)
+    link_file(tmp_path / "probe.lnk", lib / "f0/x0.jpg")  # skips here when links cannot be made (the swap runs on a worker)
+    (tmp_path / "probe.lnk").unlink()
     page, manager = scan_via_menu(qapp, make_window(lib), state)
     keeper, marked = lib / "f0/x0.jpg", lib / "f0/x0_copy.jpg"
     sha1 = dupmod.dup._sha1
@@ -744,7 +747,7 @@ def test_a_symlink_swapped_in_during_the_final_hash_cannot_be_a_keeper(
         digest = sha1(path)
         if path == keeper:
             keeper.rename(tmp_path / "saved.jpg")
-            keeper.symlink_to(marked.name)
+            link_file(keeper, marked.name)
         return digest
 
     monkeypatch.setattr(dupmod.dup, "_sha1", swap)

@@ -1,8 +1,10 @@
 import errno
 import os
+import sys
 from pathlib import Path
 
 import pytest
+from link_support import is_link, link_file
 
 from fotothiki.core import move, noreplace
 from fotothiki.core.move import Step, base_name, partners, plan_move, run, undo_steps
@@ -134,7 +136,7 @@ def test_cross_drive_move_leaves_existing_part_names_alone(tmp_path, monkeypatch
     old_part = copied.with_name(copied.name + move.PART_SUFFIX)
     old_part.parent.mkdir(exist_ok=True)
     if kind == "symlink":
-        old_part.symlink_to(original)
+        link_file(old_part, original)
     elif kind == "hardlink":
         old_part.hardlink_to(original)
     else:
@@ -145,13 +147,14 @@ def test_cross_drive_move_leaves_existing_part_names_alone(tmp_path, monkeypatch
     if kind == "file":
         assert old_part.read_bytes() == b"unfinished"
     else:
-        assert old_part.samefile(original) and old_part.is_symlink() == (kind == "symlink")
+        assert old_part.samefile(original) and is_link(old_part) == (kind == "symlink")
     assert result.moved and not result.failed and not photo.exists()
-    assert not copied.is_symlink()
+    assert not is_link(copied)
     assert target.read_bytes() == b"moving" and sidecar_path(target).read_bytes() == b"edits"
     assert list(dst.rglob("*" + move.PART_SUFFIX)) == [old_part]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot delete a file that is open, so nothing can replace the part during the copy")
 def test_part_replaced_during_copy_is_neither_published_nor_removed(tmp_path, monkeypatch):
     cross_device(monkeypatch)
     photo = touch(tmp_path / "src" / "X.jpg", b"moving")
@@ -423,7 +426,7 @@ def test_detached_undo_refuses_changed_edits(tmp_path, monkeypatch, change):
     stamp = edits.stat().st_mtime_ns
     if change == "link":
         edits.rename(tmp_path / "other.json")
-        edits.symlink_to(tmp_path / "other.json")
+        link_file(edits, tmp_path / "other.json")
     elif change == "replace":
         touch(tmp_path / "other.json", b"first").replace(edits)
     elif change == "rewrite":
@@ -491,15 +494,28 @@ def test_a_sidecar_saved_during_the_copy_is_not_lost(tmp_path, monkeypatch):
     touch(old, b'{"edits": {"a": 1}}')
     real = move.shutil.copyfileobj
 
+    def save():  # the editor saves, same length, between copy and removal
+        tmp = old.with_name("new.tmp")
+        tmp.write_bytes(b'{"edits": {"a": 2}}')
+        os.replace(tmp, old)
+
     def copy(a, b):
         out = real(a, b)
-        if Path(a.name).parent.name == ".fotothiki":  # the editor saves, same length, between copy and removal
-            tmp = old.with_name("new.tmp")
-            tmp.write_bytes(b'{"edits": {"a": 2}}')
-            os.replace(tmp, old)
+        if Path(a.name).parent.name == ".fotothiki":
+            save()
         return out
 
-    monkeypatch.setattr(move.shutil, "copyfileobj", copy)
+    if sys.platform == "win32":  # the file being copied is open, and Windows does not let a save replace it
+        real_stat = move.shutil.copystat
+
+        def copy_stat(a, b):  # called once the copy is closed
+            real_stat(a, b)
+            if Path(a).parent.name == ".fotothiki":
+                save()
+
+        monkeypatch.setattr(move.shutil, "copystat", copy_stat)
+    else:
+        monkeypatch.setattr(move.shutil, "copyfileobj", copy)
     result = run(plan_move([photo], dst))
     assert not result.moved and "changed" in result.failed[0][1]
     assert old.read_bytes() == b'{"edits": {"a": 2}}'  # the newer one is still there

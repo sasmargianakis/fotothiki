@@ -14,7 +14,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 private const val JOB = 1801
-private val backgroundUploads = Executors.newSingleThreadExecutor()
+internal val backgroundUploads = Executors.newSingleThreadExecutor()
 internal val cameraBusy = AtomicBoolean()
 
 internal fun Context.scheduleCamera(): Boolean {
@@ -65,7 +65,7 @@ class CameraJob : JobService() {
                 val module = Python.getInstance().getModule("phone_camera")
                 backgroundUploads.execute upload@{
                     try {
-                        if (cancelled() || options.blocked(app) != null) return@upload
+                        if (cancelled()) return@upload
                         if (!options.allowed(app)) {
                             app.cameraPrefs.edit().putString("report", "Photo access missing. Check Android permissions.").apply()
                             return@upload

@@ -7,6 +7,7 @@ worker thread; nothing here touches the path of a drive that may be away.
 
 from __future__ import annotations
 
+import sys
 import threading
 from collections.abc import Callable
 
@@ -16,6 +17,7 @@ from .core import volumes as volumes_mod
 from .core.volumes import Volume
 
 DEBOUNCE_MS = 500
+WINDOWS_POLL_MS = 2000  # Windows: how often the set of drive letters is compared (no disk access)
 
 
 class _Relay(QObject):
@@ -48,11 +50,33 @@ class VolumeMonitor(QObject):
         self._timer.setInterval(DEBOUNCE_MS)
         self._timer.timeout.connect(self.refresh)
         self._watcher: QFileSystemWatcher | None = None
-        if watch:
+        self._poll: QTimer | None = None
+        if watch and sys.platform == "win32":
+            # No folder shows a new drive here, so compare the drive letters in use on a timer.
+            self._mask = volumes_mod.drive_mask()
+            self._removable: tuple | None = None
+            self._poll = QTimer(self)
+            self._poll.setInterval(WINDOWS_POLL_MS)
+            self._poll.timeout.connect(self._poll_letters)
+            self._poll.start()
+        elif watch:
             dirs = [str(p) for p in volumes_mod.watch_dirs()]
             if dirs:
                 self._watcher = QFileSystemWatcher(dirs, self)
                 self._watcher.directoryChanged.connect(lambda _p: self._timer.start())
+
+    def _poll_letters(self) -> None:
+        mask = volumes_mod.drive_mask()
+        if mask != self._mask:
+            self._mask = mask
+            self._timer.start()
+        elif volumes_mod.removable_mask():
+            # A card reader keeps its letter when a card goes in or out, so while one is present the
+            # list is read again (on the worker thread; the signal comes only when it differs).
+            state = volumes_mod.removable_state()
+            if state != self._removable:
+                self._removable = state
+                self.refresh()
 
     @property
     def volumes(self) -> list[Volume]:
@@ -99,6 +123,8 @@ class VolumeMonitor(QObject):
     def shutdown(self) -> None:
         self._closed = True
         self._timer.stop()
+        if self._poll is not None:
+            self._poll.stop()
         thread = self._thread
         if thread is not None and thread.is_alive():
             thread.join(timeout=5)

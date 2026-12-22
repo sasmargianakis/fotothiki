@@ -4,7 +4,7 @@ import io
 import tempfile
 import time
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from fotothiki.core import library
 from fotothiki.core.storage.base import clean_path
@@ -21,12 +21,29 @@ def destination(name, taken):
     return clean_path(f"Mobile/{day}/{name}")
 
 
-def verify(store, target, digest):
+class VerificationError(IOError):
+    pass
+
+
+def _step(report, name, done, total):
+    """Tell the page where the file in hand is. Showing progress never affects an upload."""
+    if report is not None:
+        try:
+            report.step(name, done, total)
+        except Exception:
+            pass
+
+
+def verify(store, target, digest, report=None, size=0):
     check = hashlib.sha256()
+    done = 0
+    _step(report, "checking", done, size)
     for chunk in store.read(target):
         check.update(chunk)
+        done += len(chunk)
+        _step(report, "checking", done, size)
     if check.hexdigest() != digest:
-        raise IOError("Stored bytes differ.")
+        raise VerificationError("Stored bytes differ.")
 
 
 class Uploads:
@@ -58,7 +75,7 @@ class Uploads:
 
     def choose(self, path, digest):
         for i in range(100):
-            candidate = path if not i else str(Path(path).with_stem(f"{Path(path).stem}-{digest[:10]}-{i}"))
+            candidate = path if not i else str(PurePosixPath(path).with_stem(f"{PurePosixPath(path).stem}-{digest[:10]}-{i}"))
             if scan.fold(candidate) not in self.paths and self.store.stat(candidate) is None:
                 return candidate
         raise ValueError("No unused file name.")
@@ -86,7 +103,7 @@ class Uploads:
         for key, data in images.items():
             self.store.write(key, io.BytesIO(data), len(data), only_if_absent=True)
 
-    def upload(self, local, name, taken):
+    def upload(self, local, name, taken, report=None):
         if self.uncertain:
             raise IOError("Reconnect after interrupted publication.")
         local = Path(local)
@@ -116,18 +133,23 @@ class Uploads:
                 folders.append(folder)
         with self.db:
             self.db.execute("INSERT OR IGNORE INTO imports VALUES(?,?,?,0)", (*key, target))
+        _step(report, "preparing", 0, size)
         self.previews(local, digest)
         entry = self.store.stat(target)
         if not entry:
             offset = self.store.resume_offset(digest, target, size)
+            watch = {}
+            if report is not None:
+                _step(report, "sending", offset, size)  # the speed counts from here, not the bytes kept
+                watch["progress"] = lambda done: _step(report, "sending", done, size)
             with local.open("rb") as stream:
                 stream.seek(offset)
-                stamp = self.store.write(target, stream, size, only_if_absent=True, resume_key=digest)
+                stamp = self.store.write(target, stream, size, only_if_absent=True, resume_key=digest, **watch)
         elif row and not entry.is_dir and entry.size == size:
             stamp = entry.stamp
         else:
             raise ValueError("Destination occupied.")
-        verify(self.store, target, digest)
+        verify(self.store, target, digest, report, size)
         now = time.time()
         n = self.number + 1
         changes = [records.Record(records.make_id(self.device, n, i), folder, records.FOLDER, at=now)
@@ -171,7 +193,40 @@ class CameraBatch:
             "SELECT 1 FROM camera_media WHERE library=? AND media=?", (self.catalogue.library_id, media)
         ).fetchone())
 
-    def upload(self, local, name, taken, media):
+    def attempt(self, *args):
+        # Only fixed codes cross the UI boundary. Transport messages may contain credentials.
+        try:
+            return self.upload(*args)
+        except VerificationError:
+            return "mismatch"
+        except TimeoutError:
+            return "timeout"
+        except PermissionError:
+            return "denied"
+        except ValueError:
+            return "invalid"
+        except Exception:
+            return "storage"
+
+    def upload(self, local, name, taken, media, report=None):
+        try:
+            return self._upload(local, name, taken, media, report)
+        except Exception:
+            # Publication may have reached storage. Rediscover the log and sequence
+            # before another attempt, even if closing the broken socket fails.
+            self.disconnect()
+            raise
+
+    def disconnect(self):
+        store = self.store
+        self.store = self.reader = self.batch = None
+        if store is not None:
+            try:
+                store.close()
+            except Exception:
+                pass
+
+    def _upload(self, local, name, taken, media, report):
         import json
         from phone_viewer import LOGIN, _open
         from fotothiki.core import secrets
@@ -185,7 +240,7 @@ class CameraBatch:
             self.reader = ViewerReader(self.store, self.catalogue.library_id)
             self.catalogue.refresh(self.reader)
             self.batch = Uploads(self)
-        result = self.batch.upload(local, name, taken)
+        result = self.batch.upload(local, name, taken, report)
         if media:
             with self.tags.db:
                 self.tags.db.execute("INSERT OR IGNORE INTO camera_media VALUES(?,?)",
@@ -194,8 +249,7 @@ class CameraBatch:
 
     def close(self):
         try:
-            if self.store:
-                self.store.close()
+            self.disconnect()
         finally:
             self.tags.db.close()
             self.catalogue.close()

@@ -41,6 +41,7 @@ from .backup_widgets import ElidedLabel, role_label, set_role
 from .export_dialog import PathField
 from .export_dialog import _style_sheet as export_style_sheet
 from .icons import icon
+from .widgets import REVEAL_TEXT
 
 
 def _dialog_style_sheet() -> str:
@@ -943,7 +944,7 @@ class RestoreDialog(_FramelessDialog):
         self.done_label = role_label("", "headline")
         self.done_label.setWordWrap(True)
         self.done_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.reveal_button = self._button("Show in file manager")
+        self.reveal_button = self._button(REVEAL_TEXT)
         self.reveal_button.clicked.connect(self.reveal)
         self.back_button = self._button("Back")
         self.back_button.clicked.connect(self.show_form)

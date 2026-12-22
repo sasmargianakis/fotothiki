@@ -96,15 +96,22 @@ def test_case_only_change_on_a_case_insensitive_file_system(tmp_path, monkeypatc
     monkeypatch.setattr(os.path, "samefile", lambda a, b: actual(a) is not None and actual(a) == actual(b))
     calls = []
 
+    inside_new = []  # on Windows move_new renames by itself: that is the one call fake_new has noted already
+
     def fake_rename(a, b):
-        calls.append((Path(a).name, Path(b).name))
+        if not inside_new:
+            calls.append((Path(a).name, Path(b).name))
         real_rename(a, b)
 
     real_new = noreplace.move_new
 
     def fake_new(a, b, **kwargs):  # the final name is given without ever replacing, never a plain rename
         calls.append((Path(a).name, Path(b).name))
-        return real_new(a, b, **kwargs)
+        inside_new.append(1)
+        try:
+            return real_new(a, b, **kwargs)
+        finally:
+            inside_new.pop()
 
     monkeypatch.setattr(os, "rename", fake_rename)
     monkeypatch.setattr(noreplace, "move_new", fake_new)

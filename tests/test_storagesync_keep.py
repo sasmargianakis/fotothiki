@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 
 import pytest
+from link_support import link_file
 from storagesync_devices import Device, everywhere, held_on_storage, library
 
 from fotothiki.core import held
@@ -156,9 +157,13 @@ def test_free_local_checks_by_itself(tmp_path):
             held.free_local(stat, root, local, "2024/a.jpg", content, size, stamp)
         assert photo.read_bytes() == b"the photo"
     link = root / "2024/link.jpg"
-    link.symlink_to(photo)
-    with pytest.raises(held.HeldError):
-        held.free_local(lambda p: there, root, "2024/link.jpg", "2024/a.jpg", digest, 9, "s1")
+    try:
+        link_file(link, photo)
+    except pytest.skip.Exception:
+        link = None  # Windows without the privilege for file links: the rest still runs
+    if link is not None:
+        with pytest.raises(held.HeldError):
+            held.free_local(lambda p: there, root, "2024/link.jpg", "2024/a.jpg", digest, 9, "s1")
     assert held.free_local(lambda p: there, root, "2024/a.jpg", "2024/a.jpg", digest, 9, "s1") == 9
     assert not photo.exists()
 

@@ -41,7 +41,7 @@ from .icons import icon
 from .people_list import PeopleList
 from .photo_grid import photos_from_mime
 from .tag_list import TagList
-from .widgets import EmptyState, SegmentedControl, transparent
+from .widgets import REVEAL_TEXT, EmptyState, SegmentedControl, transparent
 
 _PATH_ROLE = Qt.ItemDataRole.UserRole
 _LOADED_ROLE = Qt.ItemDataRole.UserRole + 1
@@ -678,7 +678,7 @@ class FolderPanel(QFrame):
 
     @staticmethod
     def _add_show_action(menu: QMenu, path: Path) -> None:
-        menu.addAction("Show in file manager", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))))
+        menu.addAction(REVEAL_TEXT, lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))))
 
     def _update_page(self) -> None:
         kind = self._tab_kinds[self._tabs.currentIndex()]

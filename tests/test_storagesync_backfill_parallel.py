@@ -389,7 +389,8 @@ def test_progress_counts_photos_and_never_runs_past_the_last(tmp_path, monkeypat
 def test_renders_at_once_follow_the_cores_and_the_memory(monkeypatch, cores, memory_gib, wanted):
     monkeypatch.setattr(engine.os, "cpu_count", lambda: cores)
     pages = {"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": memory_gib * 1024**3 // 4096}
-    monkeypatch.setattr(engine.os, "sysconf", lambda name: pages[name])
+    monkeypatch.setattr(engine.os, "sysconf", lambda name: pages[name], raising=False)
+    monkeypatch.setattr(engine, "_windows_memory", lambda: memory_gib * 1024**3)  # what Windows asks instead
     assert engine._preview_workers() == wanted
 
 
@@ -399,5 +400,6 @@ def test_renders_at_once_without_a_memory_figure(monkeypatch):
     def unknown(name):
         raise ValueError(name)
 
-    monkeypatch.setattr(engine.os, "sysconf", unknown)
+    monkeypatch.setattr(engine.os, "sysconf", unknown, raising=False)
+    monkeypatch.setattr(engine, "_windows_memory", lambda: unknown("memory"))
     assert engine._preview_workers() == 4

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QSize, Qt, Signal
@@ -72,6 +73,8 @@ class BottomBar(QFrame):
         self.paste_button = QPushButton("Paste")
         for button, tip in ((self.copy_button, "Copy the edit settings (Ctrl/Cmd+C)"),
                             (self.paste_button, "Paste the copied edit settings (Ctrl/Cmd+V)")):
+            if sys.platform == "win32":
+                tip = tip.replace("Ctrl/Cmd", "Ctrl")
             button.setFixedHeight(theme.PILL_H)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.setToolTip(tip)

@@ -1,3 +1,4 @@
+import sys
 import time
 from pathlib import Path
 
@@ -467,7 +468,7 @@ def test_grid_context_menu_opens_dialog_for_the_selection(env, opened):
     grid = window.content.grid
     grid.select_paths([folder / "IMG_1.jpg", folder / "IMG_2.jpg"])
     menu = grid.build_context_menu(grid.model().index(1))
-    assert [a.text() for a in menu.actions()] == ["Auto straighten", "", "Export…", "Share as gallery…", "Tags…\tT", "Show in file manager", "", "Rename…\tF2", "Cut 2 photos" + "\t" + QKeySequence(QKeySequence.StandardKey.Cut).toString(QKeySequence.SequenceFormat.NativeText), "Move 2 photos to new folder…", "Move to Trash…"]
+    assert [a.text() for a in menu.actions()] == ["Auto straighten", "", "Export…", "Share as gallery…", "Tags…\tT", ("Show in Explorer" if sys.platform == "win32" else "Show in file manager"), "", "Rename…\tF2", "Cut 2 photos" + "\t" + QKeySequence(QKeySequence.StandardKey.Cut).toString(QKeySequence.SequenceFormat.NativeText), "Move 2 photos to new folder…", "Move to Trash…"]
     next(a for a in menu.actions() if a.objectName() == "export").trigger()
     assert len(opened) == 1
     assert opened[0].scope() == "selection" and opened[0].photos() == [folder / "IMG_1.jpg", folder / "IMG_2.jpg"]

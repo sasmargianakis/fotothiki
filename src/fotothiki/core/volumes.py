@@ -36,6 +36,8 @@ def mounted_volumes(*, fresh: bool = False) -> list[Volume]:
             return _macos_volumes(fresh=fresh)
         if sys.platform.startswith("linux"):
             return _linux_volumes()
+        if sys.platform == "win32":
+            return _windows_volumes()
     except OSError:
         pass
     return []
@@ -66,12 +68,25 @@ def find_volume(uuid: str, label: str = "", volumes: list[Volume] | None = None)
         for vol in volumes:
             if vol.uuid == uuid:
                 return vol
+        for vol in volumes:
+            if _same_ntfs_serial(vol.uuid, uuid):
+                return vol
     if not label:
         return None
     for vol in volumes:
         if vol.external and vol.label == label and (not uuid or not vol.uuid):
             return vol
     return None
+
+
+def _same_ntfs_serial(a: str, b: str) -> bool:
+    """An NTFS drive named by its 32-bit serial (8 hex digits, as Windows reads it without admin rights)
+    is the one named by the full 64-bit serial (16 digits, as Linux shows it) when the last 8 agree."""
+    hexd = "0123456789ABCDEF"
+    if len(a) > len(b):
+        a, b = b, a
+    return (len(a) == 8 and len(b) == 16 and all(c in hexd for c in a + b)
+            and b.endswith(a))
 
 
 def watch_dirs() -> list[Path]:
@@ -82,7 +97,7 @@ def watch_dirs() -> list[Path]:
         user = os.environ.get("USER") or _safe_user()
         candidates = [Path("/media") / user, Path("/run/media") / user, Path("/media"), Path("/mnt")]
     else:
-        candidates = []
+        candidates = []  # Windows: the drive monitor compares ``drive_mask`` on a timer instead
     found = []
     for p in candidates:
         try:
@@ -261,4 +276,155 @@ def _linux_volumes() -> list[Volume]:
         if not external and mount != Path("/"):
             continue  # internal volumes only matter as "not external"; keep just the root
         vols.append(Volume(mount, label or mount.name, uuid, external))
+    return vols
+
+
+# ---------------------------------------------------------------------------------------------
+# Windows
+#
+# Drive letters from GetLogicalDrives; type, label and serial from the Win32 calls. Nothing here
+# touches a folder on a drive: a drive that is not ready (empty card reader) is skipped, and
+# SEM_FAILCRITICALERRORS stops Windows from asking the user to insert a disk.
+
+_DRIVE_REMOVABLE, _DRIVE_FIXED, _DRIVE_REMOTE = 2, 3, 4  # GetDriveTypeW results kept; others are skipped
+_SEM_FAILCRITICALERRORS = 1
+
+
+def drive_mask() -> int:
+    """Bit mask of the drive letters in use (bit 0 = A:). One cheap call, no disk access."""
+    if sys.platform != "win32":
+        return 0
+    import ctypes
+
+    return int(ctypes.windll.kernel32.GetLogicalDrives())
+
+
+def removable_mask() -> int:
+    """Bit mask of the drives that are removable (card readers, USB sticks), ready or not."""
+    if sys.platform != "win32":
+        return 0
+    import ctypes
+
+    k32 = ctypes.windll.kernel32
+    mask, out = drive_mask(), 0
+    for i in range(26):
+        if mask & (1 << i) and k32.GetDriveTypeW(f"{chr(65 + i)}:\\") == _DRIVE_REMOVABLE:
+            out |= 1 << i
+    return out
+
+
+def _fat_serial(serial: int) -> str:
+    """``XXXX-XXXX``, upper case, as ``/dev/disk/by-uuid`` shows a FAT/exFAT volume."""
+    return f"{(serial >> 16) & 0xFFFF:04X}-{serial & 0xFFFF:04X}"
+
+
+def _volume_identity(fs: str, serial32: int, ntfs_serial64: int | None) -> str:
+    """The id Linux shows for the same drive: FAT/exFAT ``XXXX-XXXX``, NTFS 16 hex digits."""
+    if fs.upper() == "NTFS":
+        if ntfs_serial64 is not None:
+            return f"{ntfs_serial64:016X}"
+        return f"{serial32:08X}"  # 32-bit serial only: not the id Linux shows, but stable
+    return _fat_serial(serial32)
+
+
+def _ntfs_serial64(letter: str) -> int | None:
+    """The full 64-bit NTFS serial through FSCTL_GET_NTFS_VOLUME_DATA, or None (no rights, not NTFS)."""
+    import ctypes
+    from ctypes import wintypes
+
+    k32 = ctypes.windll.kernel32
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    k32.DeviceIoControl.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+                                    wintypes.LPVOID, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+                                    wintypes.LPVOID]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    # The drive's root folder, not the volume device: the device refuses the question without admin rights.
+    # access 0 (only query attributes), share read/write/delete, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS
+    handle = k32.CreateFileW(f"{letter}:\\", 0, 7, None, 3, 0x02000000, None)
+    if handle in (None, wintypes.HANDLE(-1).value):
+        return None
+    try:
+        buf = ctypes.create_string_buffer(96)  # NTFS_VOLUME_DATA_BUFFER starts with the 64-bit serial
+        got = wintypes.DWORD(0)
+        ok = k32.DeviceIoControl(handle, 0x90064, None, 0, buf, len(buf), ctypes.byref(got), None)
+        if not ok or got.value < 8:
+            return None
+        return int.from_bytes(buf.raw[:8], "little")
+    finally:
+        k32.CloseHandle(handle)
+
+
+_ntfs_serials: dict[tuple[str, int], int | None] = {}
+
+
+def removable_state() -> tuple:
+    """What the poll compares: for each removable drive, whether it is ready and its serial. Asks only those
+    drives (no volume handle, nothing for the fixed ones)."""
+    if sys.platform != "win32":
+        return ()
+    import ctypes
+    from ctypes import wintypes
+
+    k32 = ctypes.windll.kernel32
+    old = wintypes.DWORD(0)
+    k32.SetThreadErrorMode(_SEM_FAILCRITICALERRORS, ctypes.byref(old))
+    out = []
+    try:
+        mask = removable_mask()
+        for i in range(26):
+            if mask & (1 << i):
+                serial = wintypes.DWORD(0)
+                ready = bool(k32.GetVolumeInformationW(f"{chr(65 + i)}:\\", None, 0, ctypes.byref(serial), None, None, None, 0))
+                out.append((i, ready, serial.value if ready else 0))
+    finally:
+        k32.SetThreadErrorMode(old.value, None)
+    return tuple(out)
+
+
+def _windows_volumes() -> list[Volume]:
+    import ctypes
+    from ctypes import wintypes
+
+    k32 = ctypes.windll.kernel32
+    mask = drive_mask()
+    system = (os.environ.get("SystemDrive") or "C:")[:1].upper()
+    # Per thread, so the reader thread does not change the error mode of the whole process.
+    old = wintypes.DWORD(0)
+    k32.SetThreadErrorMode(_SEM_FAILCRITICALERRORS, ctypes.byref(old))
+    vols: list[Volume] = []
+    try:
+        for i in range(26):
+            if not mask & (1 << i):
+                continue
+            letter = chr(ord("A") + i)
+            root = f"{letter}:\\"
+            kind = k32.GetDriveTypeW(root)
+            if kind not in (_DRIVE_REMOVABLE, _DRIVE_FIXED, _DRIVE_REMOTE):
+                continue  # CD-ROM, RAM disk, unknown, no root
+            external = kind != _DRIVE_FIXED or letter != system
+            label_buf = ctypes.create_unicode_buffer(261)
+            fs_buf = ctypes.create_unicode_buffer(261)
+            serial = wintypes.DWORD(0)
+            uuid, label = "", ""
+            if kind == _DRIVE_REMOTE:
+                pass  # a share has no id of its own, and asking a disconnected one can wait long
+            else:
+                ok = k32.GetVolumeInformationW(root, label_buf, 261, ctypes.byref(serial), None, None,
+                                               fs_buf, 261)
+                if not ok:
+                    continue  # not ready: an empty card reader
+                label = label_buf.value
+                fs = fs_buf.value
+                wide = None
+                if fs.upper() == "NTFS":  # (asked once per drive and serial: it needs a volume handle)
+                    key = (letter, serial.value)
+                    if key not in _ntfs_serials:
+                        _ntfs_serials[key] = _ntfs_serial64(letter)
+                    wide = _ntfs_serials[key]
+                uuid = _volume_identity(fs, serial.value, wide)
+            vols.append(Volume(Path(root), label or f"{letter}:", uuid, external))
+    finally:
+        k32.SetThreadErrorMode(old.value, None)
     return vols

@@ -64,12 +64,29 @@ class _Interface(SFTPServerInterface):
 
     # paths: absolute paths of this computer, held inside the fake's folder
 
+    @staticmethod
+    def _local(path):
+        """The path as this computer spells it. On Windows a server speaks "/C:/dir/file" (as Windows OpenSSH does)."""
+        if os.name == "nt":
+            if len(path) > 2 and path[0] == "/" and path[2] == ":":
+                path = path[1:]
+            path = path.replace("/", "\\")
+        return path
+
+    @staticmethod
+    def _wire(path):
+        if os.name == "nt":
+            path = "/" + path.replace("\\", "/")
+        return path
+
     def canonicalize(self, path):
+        path = self._local(path)
         text = path if os.path.isabs(path) else os.path.join(self.fake.root, path)
         real = os.path.realpath(text)  # a link on the way is resolved, as OpenSSH does
-        return real
+        return self._wire(real)
 
     def _path(self, path):
+        path = self._local(path)
         text = path if os.path.isabs(path) else os.path.join(self.fake.root, path)
         text = os.path.normpath(text)
         if text != self.fake.root and not text.startswith(self.fake.root + os.sep):
@@ -161,7 +178,7 @@ class _Interface(SFTPServerInterface):
         failing = self._checked("rename")
         if failing is not None:
             return failing
-        if self.fake.fail_rename is not None and self.fake.fail_rename(old, new):
+        if self.fake.fail_rename is not None and self.fake.fail_rename(old.replace(os.sep, "/"), new.replace(os.sep, "/")):
             return SFTP_FAILURE
         try:
             if self.fake.rename_overwrites:

@@ -1,7 +1,9 @@
 import os
+import sys
 import threading
 
 import pytest
+from link_support import link_dir
 
 from fotothiki.core import foldersizes as fs
 
@@ -26,9 +28,10 @@ def test_count_tree_nested_hidden_and_symlinks(tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "big").write_bytes(b"x" * 5000)
-    os.symlink(outside, root / "link")  # a symlinked folder: not followed
-    os.symlink(root, root / "a" / "loop")  # a loop
-    os.symlink(outside / "big", root / "filelink")
+    link_dir(root / "link", outside)  # a symlinked folder (a junction on Windows): not followed
+    link_dir(root / "a" / "loop", root)  # a loop
+    if sys.platform != "win32":  # a link to a file needs a privilege on Windows
+        os.symlink(outside / "big", root / "filelink")
     sizes = fs.count_tree(root)
     assert sizes[str(root)] == 607
     assert sizes[str(root / "a")] == 500
@@ -37,6 +40,7 @@ def test_count_tree_nested_hidden_and_symlinks(tmp_path):
     assert str(root / "link") not in sizes
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="A folder cannot be made unreadable like this on Windows")
 def test_count_tree_unreadable_folder(tmp_path):
     root = tmp_path / "root"
     (root / "locked").mkdir(parents=True)
@@ -68,5 +72,8 @@ def test_save_load_round_trip(tmp_path):
 
 
 def test_is_under():
-    assert fs.is_under("/a/b", "/a") and fs.is_under("/a", "/a")
-    assert not fs.is_under("/ab", "/a")
+    def p(path):  # the folder separator of this system
+        return path.replace("/", os.sep)
+
+    assert fs.is_under(p("/a/b"), p("/a")) and fs.is_under(p("/a"), p("/a"))
+    assert not fs.is_under(p("/ab"), p("/a"))

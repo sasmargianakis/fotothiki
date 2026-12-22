@@ -7,6 +7,7 @@ banner shows it then. Closing the dialog any other way while it copies stops the
 
 from __future__ import annotations
 
+import sys
 from datetime import date
 from pathlib import Path
 
@@ -567,6 +568,8 @@ class ImportDialog(QDialog):
         if report is None:
             return
         first, second = result_text(report)
+        if sys.platform == "win32":  # no eject on Windows: say how to take the card out
+            second = f"{second} {importer.EJECT_HINT_WINDOWS}"
         self.done_label.setText(f"{first} <span style=\"color:{theme.TEXT_DIM}\">{second}</span>")
         if report.failed:
             self.done_label.setToolTip("\n".join(f"{p.name}: {msg}" for p, msg in report.failed[:20]))
@@ -574,7 +577,7 @@ class ImportDialog(QDialog):
         self._ejected = False
         self.eject_button.setText("Eject card")
         self.eject_button.setEnabled(True)
-        self.eject_button.setVisible(card is not None and card.mount.exists())
+        self.eject_button.setVisible(sys.platform != "win32" and card is not None and card.mount.exists())
         self.show_button.setVisible(bool(report.folders))
         self._show_page(self.PAGE_DONE)
 

@@ -22,7 +22,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from PySide6.QtCore import QObject, Signal
 
@@ -896,7 +896,7 @@ class SyncManager(QObject):
                     code = {R_AWAY: "unreachable", R_MISSING: "missing", R_TOO_OLD: "too_old"}.get(status.state, "fatal")
                     done.error = (code, status.message or AWAY_TEXT)
                     return done
-                b = unison.Side(other, Path(status.abs_path), status.host_name, target, status.unison_path,
+                b = unison.Side(other, PurePosixPath(status.abs_path), status.host_name, target, status.unison_path,
                                 status.home)
                 pair = unison.Pair(a, b)
                 run = unison.make_remote_runner(target)

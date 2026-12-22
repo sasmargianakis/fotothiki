@@ -34,7 +34,7 @@ except ImportError:  # the phone app: the same manager on core/eventloop.py's st
     from .core.eventloop import QObject, QTimer, Signal
     _DESKTOP = False
 
-from .core import held, sshsetup
+from .core import fsutil, held, sshsetup
 from .core import storage_config as sc
 from .core import cloud, storage_status as codes
 from .core.sync_config import short_hostname
@@ -321,6 +321,15 @@ class Outcome:
 
 
 @dataclass(frozen=True)
+class KeptName:
+    """A file that stays on the storage because this computer (Windows) cannot hold its name. For a list on the
+    Storage page: ``path`` as the storage has it, ``reason`` as one plain sentence."""
+
+    path: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class CheckLine:
     level: str  # "ok" or "warn"
     text: str
@@ -387,6 +396,7 @@ class _Gathered:
     library: tuple[int, int] | None = None  # files and bytes of this computer's library
     device_id: str = ""
     connected: bool = False
+    kept_names: list[KeptName] | None = None  # files that stay on the storage (Windows cannot hold their names)
 
 
 @dataclass
@@ -583,7 +593,7 @@ def _run_of(progress: eng.Progress, rate: float) -> Run:
 def _outcome_text(summary: eng.Summary | None, days: int, cancelled: bool) -> str:
 
     parts: list[str] = []
-    left = questions = 0
+    left = questions = stays = 0
     if summary is not None:
         removed = summary.removed_here + summary.removed_there
         for count, text in (
@@ -595,12 +605,15 @@ def _outcome_text(summary: eng.Summary | None, days: int, cancelled: bool) -> st
         if removed:
             parts.append(f"{removed:,} deleted (held {days} days)")
         left, questions = len(summary.left), summary.questions
+        stays = len(summary.stays)
     text = ", ".join(parts)
     if cancelled:
         return (f"Stopped after {text}. " if text else "Stopped. ") + "The rest carries on next time."
     text = text or "Everything is in sync"
     if left:
         text += f". {_plural(left, 'file is', 'files are')} left for the next sync"
+    if stays:
+        text += f". {_plural(stays, 'file stays', 'files stay')} on the storage: Windows cannot keep {'its name' if stays == 1 else 'their names'}"
     if questions:
         text += f". {_plural(questions, 'question waits', 'questions wait')} for your answer"
     return text
@@ -1161,6 +1174,7 @@ class StorageSync(QObject):
         self._library = LibraryInfo()
         self._devices: list[DeviceRow] = []
         self._questions: list[QuestionView] = []
+        self._kept_names: list[KeptName] = []
         self._join: JoinSummary | None = None
         self._outcome: Outcome | None = None
         if cfg.enabled:
@@ -1235,6 +1249,12 @@ class StorageSync(QObject):
 
     def questions(self) -> list[QuestionView]:
         return list(self._questions)
+
+    def kept_names(self) -> list[KeptName]:
+        """Files that stay on the storage because this computer cannot hold their names (Windows: a reserved
+        name, a character it never allows, a name that ends in a dot or space, two names that differ only by
+        case). Never renamed, brought down or removed. As found by the last sync; empty on other systems."""
+        return list(self._kept_names)
 
     def join_summary(self) -> JoinSummary | None:
         return self._join
@@ -1797,6 +1817,8 @@ class StorageSync(QObject):
 
         g.device_id = state.device
         g.waiting = attempt(engine.waiting)
+        stays = attempt(engine.stays_on_storage)
+        g.kept_names = None if stays is None else [KeptName(path, why) for path, why in stays]
         g.joining = attempt(lambda: bool(state.get("joining")))
         g.totals = attempt(state.remote_totals)
         g.library = attempt(state.disk_totals)
@@ -1879,6 +1901,8 @@ class StorageSync(QObject):
             self._names.update({d.id: d.name for d in g.devices if d.name})
         if g.waiting is not None:
             self._set_status(waiting=g.waiting)
+        if g.kept_names is not None:
+            self._kept_names = g.kept_names
         if g.joining is not None:
             self._set_status(joining=g.joining)
         before = self._storage or StorageInfo(cfg.kind, KIND_LABELS.get(cfg.kind, ""), _display(cfg))
@@ -2020,6 +2044,7 @@ class StorageSync(QObject):
         cfg.last_sync = cfg.last_summary = ""
         self._save()
         self._questions, self._qmeta, self._partial, self._outcome = [], {}, {}, None
+        self._kept_names = []
         self._join = None
         if not empty and done.look is not None:
             look = done.look
@@ -2303,7 +2328,7 @@ class StorageSync(QObject):
         root = self._library.folder
         try:
             found = root.iterdir() if root else ()
-            names = sorted(p.name for p in found if not p.is_symlink() and (p.is_dir() or p.is_file()))
+            names = sorted(p.name for p in found if not fsutil.is_link(p) and (p.is_dir() or p.is_file()))
         except OSError:
             return []
         return [n for n in names if not n.startswith(".")]

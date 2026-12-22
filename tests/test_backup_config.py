@@ -261,7 +261,7 @@ def test_display():
     home = Path.home()
     assert FolderRef(home / "Pictures" / "x").display == str(Path("~") / "Pictures" / "x")
     assert FolderRef(home).display == "~"
-    assert FolderRef(Path("/data/photos")).display == "/data/photos"
+    assert FolderRef(Path("/data/photos")).display == str(Path("/data/photos"))
     assert FolderRef(Path("/m/D/a"), "AAAA", "DRIVE", "a/b").display == "DRIVE / a/b"
     assert FolderRef(Path("/m/D"), "AAAA", "DRIVE", "").display == "DRIVE"
 

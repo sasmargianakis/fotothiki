@@ -107,6 +107,8 @@ def test_start_blocker_reasons():
 
 
 def test_install_hint_per_platform():
+    assert "restic.exe" in fmt.install_hint("win32") and "winget install restic.restic" in fmt.install_hint("win32")
+    assert "apt" not in fmt.install_hint("win32") and "brew" not in fmt.install_hint("win32")
     assert fmt.install_hint("darwin") == "To install it: brew install restic"
     assert "sudo apt install restic" in fmt.install_hint("linux") and "~/.local/bin" in fmt.install_hint("linux")
 

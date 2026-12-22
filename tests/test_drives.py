@@ -1,4 +1,7 @@
+import sys
 from pathlib import Path
+
+import pytest
 
 from conftest import wait_until
 from fotothiki.core import volumes as volumes_mod
@@ -67,6 +70,7 @@ def test_failing_reader_keeps_the_old_list(qapp):
     mon.shutdown()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not watch folders; it compares the drive letters (next test)")
 def test_watched_folder_change_triggers_a_debounced_reread(qapp, tmp_path, monkeypatch):
     watched = tmp_path / "media"
     watched.mkdir()
@@ -101,3 +105,26 @@ def test_shutdown_stops_further_reads(qapp):
     mon.refresh(sync=True)
     qapp.processEvents()
     assert seen == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the drive-letter poll is the Windows way")
+def test_a_new_drive_letter_triggers_a_debounced_reread(qapp, monkeypatch):
+    mask = {"v": 0b100}
+    monkeypatch.setattr(volumes_mod, "drive_mask", lambda: mask["v"])
+    monkeypatch.setattr(volumes_mod, "removable_mask", lambda: 0)
+    current = {"v": []}
+    reads = []
+
+    def reader():
+        reads.append(1)
+        return list(current["v"])
+
+    mon = VolumeMonitor(reader)
+    seen = []
+    mon.changed.connect(lambda: seen.append(1))
+    current["v"] = [vol("A")]
+    mask["v"] = 0b1100  # a letter appears
+    wait_until(qapp, lambda: len(seen) == 1, timeout=10)
+    assert mon.volumes == [vol("A")]
+    assert len(reads) == 2  # construction + one debounced read
+    mon.shutdown()

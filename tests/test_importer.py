@@ -2,9 +2,11 @@ import json
 import os
 import threading
 from datetime import date, datetime
+from pathlib import Path
 
 import pytest
 from import_support import fake_raw, jpeg_with_date, make_card
+from link_support import is_link, link_file
 from fotothiki.core import importer
 from fotothiki.core.importer import CardFile, Ledger
 
@@ -513,14 +515,14 @@ def test_import_leaves_an_original_linked_at_the_old_temp_name_untouched(tmp_pat
     original.write_bytes(b"original")
     old_temp = target.with_name("." + target.name + importer.PART_SUFFIX)
     if link == "symlink":
-        old_temp.symlink_to(original)
+        link_file(old_temp, original)
     else:
         old_temp.hardlink_to(original)
 
     assert importer._copy_one(src, target, threading.Event(), lambda n: None)
     assert original.read_bytes() == b"original"
     assert old_temp.samefile(original)
-    assert not target.is_symlink() and target.read_bytes() == src.read_bytes()
+    assert not is_link(target) and target.read_bytes() == src.read_bytes()
 
 
 def test_concurrent_imports_never_share_a_temporary_file(tmp_path):
@@ -603,7 +605,7 @@ class Runner:
 def test_eject_on_macos_uses_diskutil():
     run = Runner([(0, "", "")])
     assert importer.eject_card("/Volumes/CARD", "darwin", run) == (True, "")
-    assert run.calls == [["diskutil", "eject", "/Volumes/CARD"]]
+    assert run.calls == [["diskutil", "eject", str(Path("/Volumes/CARD"))]]
 
 
 def test_eject_on_linux_unmounts_then_powers_off(monkeypatch):

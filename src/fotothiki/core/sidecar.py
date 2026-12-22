@@ -22,6 +22,7 @@ from pathlib import Path
 
 from . import legacy
 from .develop import EFFECT_FIELDS, EditSettings
+from . import fsutil
 
 SIDECAR_DIR = legacy.SIDECAR_DIR
 VERSION = 1
@@ -188,11 +189,11 @@ def _write(photo: Path, edits: dict | None, faces: list, tags: list, extra: dict
     extra = extra or {}
     if edits is None and not faces and not tags and not any(k != "version" for k in extra):
         try:
-            target.unlink()
+            fsutil.remove_file(target)
         except FileNotFoundError:
             return
         try:
-            target.parent.rmdir()  # only succeeds when empty
+            fsutil.remove_dir(target.parent)  # only succeeds when empty
         except OSError:
             pass
         return
@@ -208,12 +209,12 @@ def _write(photo: Path, edits: dict | None, faces: list, tags: list, extra: dict
     payload = json.dumps(content, indent=2)
     fd, tmp_name = tempfile.mkstemp(dir=target.parent, suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(payload)
-        os.replace(tmp_name, target)
+        fsutil.replace(tmp_name, target)
     except BaseException:
         try:
-            os.unlink(tmp_name)
+            fsutil.remove_file(tmp_name)
         except OSError:
             pass
         raise

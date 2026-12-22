@@ -1,7 +1,7 @@
 # Installing Fotothiki
 
-Supported: Linux on x86_64 (primary), macOS on Apple Silicon and Android 10 or newer on 64-bit ARM phones.
-Windows is not supported yet.
+Supported: Linux on x86_64 (primary), macOS on Apple Silicon, Windows 10 and 11 on 64-bit (x64) computers,
+and Android 10 or newer on 64-bit ARM phones.
 Release files are on `https://github.com/sasmargianakis/fotothiki/releases`. Each release has a `SHA256SUMS` file;
 check your download against it:
 
@@ -9,6 +9,9 @@ check your download against it:
 sha256sum -c --ignore-missing SHA256SUMS      # Linux
 shasum -a 256 -c --ignore-missing SHA256SUMS  # macOS
 ```
+
+On Windows, in PowerShell, `(Get-FileHash Fotothiki-<version>-windows-x64-setup.exe).Hash` must equal the
+file's line in `SHA256SUMS` (capital or small letters do not matter).
 
 ## Linux
 
@@ -139,6 +142,26 @@ The wording and place of these dialogs change between macOS versions. If yours d
 To install with pip on a Mac instead, use a Python 3.13 or 3.14 that you installed yourself (for example
 from python.org or Homebrew), then follow the pipx steps above and run `fotothiki --fetch-models`.
 
+## Windows
+
+`Fotothiki-<version>-windows-x64-setup.exe` is an installer for Windows 10 and 11 (64-bit). It needs no
+administrator rights: it installs for your user only, into `%LOCALAPPDATA%\Programs\Fotothiki`, with a Start
+menu entry and, if you tick it, a desktop shortcut.
+
+The installer is **not signed**. The first time, Windows shows "Windows protected your PC": choose
+**More info**, then **Run anyway**. Check the download against `SHA256SUMS` first (see the top of this page).
+
+Everything the Linux and macOS apps have is there, including storage sync, Backup, and Sync between
+computers and to a drive. restic and Unison come with the installer; Sync over ssh uses the OpenSSH client
+that is part of Windows. Two things differ:
+
+- A sync between computers is started from the Windows computer. Another computer cannot start one towards it.
+- Files on the storage whose names Windows cannot hold (a `:` or `?` in the name, a name that ends in a dot,
+  two names that differ only in capital letters) stay on the storage untouched. The sync says how many.
+
+To remove the app, use **Installed apps** in Windows Settings.
+See [Uninstalling](#uninstalling) for what stays behind.
+
 ## Android
 
 The phone app is an APK file on the release page. It is not on Google Play. It needs Android 10 or newer and
@@ -211,18 +234,18 @@ both if they differ.
 
 ## Uninstalling
 
-Remove the program first (delete the AppImage, delete `Fotothiki.app`, `pipx uninstall fotothiki`, or run
-the installer with `--uninstall`). The following is **left behind**, because it is your data or can be
+Remove the program first (delete the AppImage, delete `Fotothiki.app`, `pipx uninstall fotothiki`, run
+the installer with `--uninstall`, or on Windows uninstall it from Installed apps). The following is **left behind**, because it is your data or can be
 useful if you come back:
 
 | What | Where |
 |---|---|
 | Edits, tags, face names | `.fotothiki` folders inside your photo folders |
 | Sync holding folder | `.fotothiki-held` in the library root (and on a sync drive) |
-| Settings | Linux: `~/.config/fotothiki/`. macOS: `~/Library/Application Support/fotothiki/` |
-| Cache (thumbnails, indexes, face models, restic cache) | Linux: `~/.cache/fotothiki/`. macOS: `~/Library/Caches/fotothiki/` |
-| Unison state | `~/.fotothiki-sync` |
-| Saved passwords | macOS Keychain or the Linux system keyring, service name `fotothiki`; or `secrets.json` in the settings folder |
+| Settings | Linux: `~/.config/fotothiki/`. macOS: `~/Library/Application Support/fotothiki/`. Windows: `%APPDATA%\Fotothiki` |
+| Cache (thumbnails, indexes, face models, restic cache) | Linux: `~/.cache/fotothiki/`. macOS: `~/Library/Caches/fotothiki/`. Windows: `%LOCALAPPDATA%\Fotothiki` |
+| Unison state | `~/.fotothiki-sync`. Windows: `%APPDATA%\Fotothiki\sync` |
+| Saved passwords | macOS Keychain or the Linux system keyring, service name `fotothiki`; or `secrets.json` in the settings folder. On Windows the storage login is kept in the settings folder, protected for your Windows account |
 | macOS preferences | a file under `~/Library/Preferences` |
 
 You can delete the settings, cache and Unison state folders safely. Deleting the settings folder also

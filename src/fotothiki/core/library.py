@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from . import fsutil
 
 RAW_EXTENSIONS = frozenset(
     {".arw", ".cr2", ".cr3", ".nef", ".dng", ".raf", ".orf", ".rw2", ".pef", ".srw"}
@@ -31,7 +32,10 @@ def _browsable_dir(entry: os.DirEntry, *, follow_symlinks: bool = True) -> bool:
     if name.startswith(".") or name.lower().endswith(_PACKAGE_SUFFIXES):
         return False
     try:
-        return entry.is_dir(follow_symlinks=follow_symlinks)
+        if not entry.is_dir(follow_symlinks=follow_symlinks):
+            return False
+        # A junction is a folder to ``is_dir`` even when links are not followed; it is a link all the same.
+        return follow_symlinks or not fsutil.WINDOWS or not fsutil.is_link_entry(entry)
     except OSError:
         return False
 
@@ -71,7 +75,7 @@ def list_subfolders(folder: Path, *, follow_symlinks: bool = True,
     except OSError:
         dirs = []
     seen = {d.name for d in dirs}
-    dirs += [d for d in cloud.subfolders(folder) if d.name not in seen and (follow_symlinks or not d.is_symlink())]
+    dirs += [d for d in cloud.subfolders(folder) if d.name not in seen and (follow_symlinks or not fsutil.is_link(d))]
     return sorted(dirs, key=lambda p: folder_sort_key(p.name))
 
 

@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 import pytest
@@ -149,7 +150,7 @@ def test_ordinary_root_menu_has_backup_entries_first(qapp, settings, tmp_path, m
     texts = [x.text() for x in menu.actions()]
     assert texts[:3] == ["Include in backup", "Exclude from backup", ""]  # "" is a separator; nothing cut, no Paste
     assert texts[3:] == ["Add to favorites", "", "New folder…", "Find duplicates…", "Remove folder from app",
-                         "Show in file manager",
+                         "Show in Explorer" if sys.platform == "win32" else "Show in file manager",
                          "Refresh"]
 
 

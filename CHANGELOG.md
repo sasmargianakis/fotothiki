@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.4.0 (2026-12-22)
+
+### Windows
+
+- **Fotothiki for Windows** (Windows 10 and 11, 64-bit): an installer that needs no administrator rights,
+  with everything the Linux and macOS apps have, including storage sync, Backup, and Sync between computers
+  and to a drive. restic and Unison come with the installer. The installer is not signed, so Windows shows
+  "Windows protected your PC" the first time: choose "More info", then "Run anyway".
+- Files on the storage whose names Windows cannot hold (a `:` or `?`, a name that ends in a dot, two names
+  that differ only in capital letters) stay on the storage untouched. The sync says how many.
+- A sync between computers is started from the Windows computer; another computer cannot start one towards it.
+
+### Android
+
+- **Camera uploads** keep running when the screen turns off. Before, a manual upload stopped after one or
+  two photos with "Waiting for a connection".
+- **Camera uploads** you start yourself now show the file they are on, its speed and the time left. **Stop**
+  answers at once and says that the current file is finished first.
+
 ## 2.3.0 (2026-12-18)
 
 ### Android

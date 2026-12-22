@@ -13,6 +13,7 @@ import hashlib
 import shlex
 import sqlite3
 import subprocess
+import sys
 import threading
 import unicodedata
 import urllib.parse
@@ -24,7 +25,7 @@ from pathlib import Path
 from . import faceindex, facetags, sshsetup
 from .faceindex import FaceIndex
 from .library import PhotoInfo
-from .proc import system_env
+from .proc import hidden_window, system_env
 from .unison import RunRemote, UnisonError, make_remote_runner
 
 UNREACHABLE, NONE, VERSION, BUSY, DAMAGED, CANCELLED = "unreachable", "none", "version", "busy", "damaged", "cancelled"
@@ -140,14 +141,14 @@ def locate(run: RunRemote) -> RemoteFiles:
 
 def fetch_file(target: sshsetup.SshTarget, remote_file: str, dest: Path, *,
                on_bytes: Callable[[int], None] | None = None, cancel: threading.Event | None = None,
-               ssh_command: str = "ssh") -> None:
+               ssh_command: str = "") -> None:
     """Copy one file from the other computer to ``dest`` (``ssh … cat``), telling ``on_bytes`` how many bytes
     have arrived so far. Raises ``unreachable``, ``damaged`` or ``cancelled``."""
-    argv = [ssh_command, *sshsetup.ssh_options(target), "-p", str(target.port), target.destination, "cat",
-            shlex.quote(remote_file)]
+    argv = [ssh_command or sshsetup.ssh_program(), *sshsetup.ssh_options(target), "-p", str(target.port),
+            target.destination, "cat", shlex.quote(remote_file)]
     try:
         proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                                env=system_env())
+                                env=system_env(), **hidden_window())
     except OSError as exc:
         raise OtherScanError(UNREACHABLE, sentence(UNREACHABLE, _OTHER)) from exc
     total = 0
@@ -293,7 +294,9 @@ def compare(file: Path, photos: Sequence[PhotoInfo], looked: Mapping[str, tuple[
             local_library: Path | None, remote_library: str) -> Comparison:
     """Which photos of the fetched ``file`` are the same files as ``photos`` (every photo of this computer's
     mapped folders). ``looked`` is ``FaceIndex.files()``: what this computer has looked at itself."""
-    uri = "file:" + urllib.parse.quote(str(Path(file).resolve())) + "?mode=ro"
+    resolved = Path(file).resolve()
+    # Windows: "file:///C:/dir/faces.sqlite"; the path as quote() would write it ("C%3A%5C...") is not a path to SQLite
+    uri = (resolved.as_uri() if sys.platform == "win32" else "file:" + urllib.parse.quote(str(resolved))) + "?mode=ro"
     db = sqlite3.connect(uri, uri=True)
     try:
         rows = db.execute("SELECT id, path, size, mtime_ns FROM photos WHERE state = ? ORDER BY id",

@@ -7,6 +7,7 @@ the signals. Mapped folders and favorites are persisted through QSettings.
 from __future__ import annotations
 
 import json
+import sys
 import threading
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -72,6 +73,16 @@ class ImportPrefs:
     open_when_done: bool = True
 
 
+def default_qsettings() -> QSettings:
+    """The app's settings: the platform's own store, except on Windows where an ini file in the settings folder
+    is used instead of the registry."""
+    if sys.platform == "win32":
+        from .core import paths
+
+        return QSettings(str(paths.settings_ini()), QSettings.Format.IniFormat)
+    return QSettings(ORG_NAME, ORG_NAME)
+
+
 def _load_paths(settings: QSettings, key: str) -> list[Path]:
     value = settings.value(key, [])
     if isinstance(value, str):
@@ -130,7 +141,7 @@ class AppState(QObject):
         drives: VolumeMonitor | None = None,
     ):
         super().__init__(parent)
-        self._settings = settings or QSettings(ORG_NAME, ORG_NAME)
+        self._settings = settings or default_qsettings()
         self.drives = drives if drives is not None else VolumeMonitor(parent=self)
         self._refs = self._load_refs()
         # (current path, available) per ref, in step with _refs; never stats a drive that is away

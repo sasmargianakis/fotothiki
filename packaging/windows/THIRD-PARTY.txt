@@ -1,0 +1,12 @@
+Fotothiki for Windows comes with two separate programs, unchanged, as their projects publish them.
+Fotothiki starts them as programs of their own; they are not part of Fotothiki.
+
+restic (restic.exe) - used by Backup
+  Licence: BSD 2-Clause "Simplified" License
+  Copyright (c) 2014, Alexander Neumann and the restic authors
+  Source and licence text: https://github.com/restic/restic
+
+Unison (unison.exe) - used by Sync between computers
+  Licence: GNU General Public License, version 3 (see unison-LICENSE.txt in this folder)
+  Copyright Benjamin C. Pierce and the Unison authors
+  Source for this exact version: https://github.com/bcpierce00/unison/releases

@@ -146,7 +146,8 @@ class Drafts:
             shutil.copyfile(editor.path, folder / editor.path.name)
             derivatives(folder, photo, payload)
             for file in folder.iterdir():
-                with file.open("rb") as stream:
+                # Windows only lets a file opened for writing be flushed.
+                with file.open("r+b" if sys.platform == "win32" else "rb") as stream:
                     os.fsync(stream.fileno())
             with self.db:
                 self.db.execute("INSERT OR REPLACE INTO drafts VALUES (?,?,?,?,?)",

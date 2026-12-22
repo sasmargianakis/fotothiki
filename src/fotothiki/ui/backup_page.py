@@ -158,7 +158,6 @@ class BackupPage(QWidget):
         self.setObjectName("backupPage")
         transparent(self)
         self.setStyleSheet(_style_sheet())
-
         column = transparent(QWidget())
         column.setMaximumWidth(theme.BACKUP_MAX_W)
         column.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)

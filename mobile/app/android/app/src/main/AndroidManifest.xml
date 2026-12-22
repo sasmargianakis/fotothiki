@@ -13,7 +13,12 @@
          and later allow that only with All files access, which the owner turns on in Settings; Android 10 asks. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application android:allowBackup="false" android:requestLegacyExternalStorage="true" android:theme="@android:style/Theme.Material.NoActionBar" android:label="${appLabel}" android:icon="@mipmap/icon">
+        <service android:name=".CameraService" android:foregroundServiceType="dataSync" android:exported="false" />
         <service android:name=".CameraJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
         <activity android:enableOnBackInvokedCallback="true" android:name=".MainActivity" android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density">

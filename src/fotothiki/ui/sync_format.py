@@ -64,7 +64,10 @@ def size_and_count(count: int | None, size: int | None) -> str:
 # ---------------------------------------------------------------------------------------------
 # The page: locations
 def install_command(platform: str | None = None) -> str:
-    return "brew install unison" if (platform or sys.platform) == "darwin" else "sudo apt install unison"
+    platform = platform or sys.platform
+    if platform == "win32":
+        return "winget install bcpierce00.unison"
+    return "brew install unison" if platform == "darwin" else "sudo apt install unison"
 
 
 def tool_headline(state: str, message: str = "") -> str:
@@ -78,12 +81,17 @@ def tool_hint(state: str, platform: str | None = None) -> str:
     """The second line: how to install or upgrade it, for the platform this runs on."""
     platform = platform or sys.platform
     minimum = ".".join(str(n) for n in U.MIN_VERSION[:2])
+    where = "In a terminal" if platform != "win32" else "In PowerShell"
     if state == "too_old":
-        upgrade = "brew upgrade unison" if platform == "darwin" else "sudo apt install --only-upgrade unison"
-        return f"In a terminal: {upgrade}. Version {minimum} or newer."
+        upgrade = ("brew upgrade unison" if platform == "darwin" else
+                   "winget upgrade bcpierce00.unison" if platform == "win32" else "sudo apt install --only-upgrade unison")
+        return f"{where}: {upgrade}. Version {minimum} or newer."
     command = install_command(platform)
-    other = "" if platform == "darwin" else " (on a Mac: brew install unison)"
-    return f"In a terminal: {command}{other}. Version {minimum} or newer."
+    if platform == "win32":
+        return (f"Unison comes with Fotothiki: install Fotothiki again, or in PowerShell: {command}. "
+                f"Version {minimum} or newer.")
+    other = "" if platform in ("darwin", "win32") else " (on a Mac: brew install unison)"
+    return f"{where}: {command}{other}. Version {minimum} or newer."
 
 
 def held_line(days: int, stats: HeldStats | None) -> str:
@@ -142,6 +150,15 @@ def versions_line(here: tuple[int, ...] | None, status: RemoteStatus, other: str
     if status.version:
         text += f" · {U.version_text(status.version)} on {other}"
     return text
+
+
+WINDOWS_START_NOTE = "A sync is started from this computer. Another computer cannot start one towards a Windows computer."
+
+
+def start_note(platform: str | None = None) -> str:
+    """The one line that is only true on Windows: the other computer cannot start a sync towards it (that needs
+    an ssh server on Windows). Empty elsewhere."""
+    return WINDOWS_START_NOTE if (platform or sys.platform) == "win32" else ""
 
 
 # ---------------------------------------------------------------------------------------------

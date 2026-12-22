@@ -17,6 +17,7 @@ from . import legacy
 from .paths import config_dir
 from .sshsetup import DEFAULT_PORT
 from .volumes import Volume, find_volume, volume_for
+from . import fsutil
 
 LEGACY_PORT = 23  # what a saved connection without a port meant before the port could be chosen
 
@@ -188,12 +189,12 @@ class BackupConfig:
         }
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
                 json.dump(data, f, indent=2)
-            os.replace(tmp, path)
+            fsutil.replace(tmp, path)
         except BaseException:
             try:
-                os.unlink(tmp)
+                fsutil.remove_file(tmp)
             except OSError:
                 pass
             raise

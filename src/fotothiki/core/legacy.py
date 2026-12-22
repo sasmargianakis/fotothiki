@@ -72,7 +72,10 @@ _library_locks: dict[str, threading.Lock] = {}
 
 
 def disabled() -> bool:
-    """True when ``FOTOTHIKI_NO_MIGRATE`` is set to anything but empty or 0."""
+    """True when ``FOTOTHIKI_NO_MIGRATE`` is set to anything but empty or 0, and always on Windows (no
+    LR Light version ever ran there, so there is nothing to convert; the pure name helpers still work)."""
+    if sys.platform == "win32":
+        return True
     return os.environ.get(KILL_SWITCH, "").strip() not in ("", "0")
 
 

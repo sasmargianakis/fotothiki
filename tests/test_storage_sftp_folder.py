@@ -1,10 +1,12 @@
 """Set-up only: Test connection offers to make the library's own folder on an SFTP server, and the button makes
 that one folder (never a parent, never over something that is there). Against the in-process fake server."""
 
+import sys
+
 import pytest
 from conftest import wait_until
 from storage_servers import sftp_server  # noqa: F401  (a session fixture)
-from test_storage_sftp import HOST, USER, Rig, keys  # noqa: F401  (keys: a session fixture)
+from test_storage_sftp import HOST, USER, Rig, folder_link, keys, server_path  # noqa: F401  (keys: a session fixture)
 
 from fotothiki import storagesync as S
 from fotothiki.core import storage_config as sc
@@ -51,7 +53,7 @@ def manager(qapp, rig, tmp_path, monkeypatch):
 
 
 def draft(folder):
-    return S.Draft(kind=sc.KIND_SFTP, host=HOST, port=22, user=USER, folder=str(folder), password="x")
+    return S.Draft(kind=sc.KIND_SFTP, host=HOST, port=22, user=USER, folder=server_path(folder), password="x")
 
 
 def run(qapp, manager, call):
@@ -64,7 +66,7 @@ def run(qapp, manager, call):
 def test_a_missing_folder_in_an_existing_parent_is_offered_and_nothing_is_made(qapp, rig, manager):
     target = rig.root / "newlib"
     result = run(qapp, manager, lambda: manager.test_connection(draft(target)))
-    assert not result.ok and result.missing_folder == str(target)
+    assert not result.ok and result.missing_folder == server_path(target)
     assert result.lines[-1].text == "The folder “newlib” is missing."
     assert result.lines[-1].detail == (
         "The server already has a folder called “srv”. You can make “newlib” inside it or "
@@ -96,14 +98,19 @@ def test_a_folder_that_appeared_is_never_replaced(qapp, rig, manager):
     target = rig.root / "newlib"
     target.mkdir()
     (target / "keep.txt").write_text("mine")
-    store = SftpStorage(HOST, rig.fake.port, USER, str(target), rig.keys["client"][1], rig.known_hosts)
+    store = SftpStorage(HOST, rig.fake.port, USER, server_path(target), rig.keys["client"][1], rig.known_hosts)
     rig.stores.append(store)
     with pytest.raises(StorageError):
         store.make_library_folder()
     assert (target / "keep.txt").read_text() == "mine"
     link = rig.root / "link"
-    link.symlink_to(rig.root / "nowhere")  # a dangling link is something too
-    store2 = SftpStorage(HOST, rig.fake.port, USER, str(link), rig.keys["client"][1], rig.known_hosts)
+    if sys.platform == "win32":  # a dangling junction cannot be made; a junction to a folder that is then removed
+        (rig.root / "nowhere").mkdir()
+        folder_link(link, rig.root / "nowhere")
+        (rig.root / "nowhere").rmdir()
+    else:
+        link.symlink_to(rig.root / "nowhere")  # a dangling link is something too
+    store2 = SftpStorage(HOST, rig.fake.port, USER, server_path(link), rig.keys["client"][1], rig.known_hosts)
     rig.stores.append(store2)
     with pytest.raises(StorageError):
         store2.make_library_folder()
@@ -111,13 +118,13 @@ def test_a_folder_that_appeared_is_never_replaced(qapp, rig, manager):
 
 
 def test_the_connector_still_never_makes_the_library_folder(rig):
-    store = SftpStorage(HOST, rig.fake.port, USER, str(rig.root / "nothing-here"), rig.keys["client"][1],
+    store = SftpStorage(HOST, rig.fake.port, USER, server_path(rig.root / "nothing-here"), rig.keys["client"][1],
                         rig.known_hosts)  # fmt: skip
     rig.stores.append(store)
     with pytest.raises(NotFound):
         store.make_folder("a")
     assert not (rig.root / "nothing-here").exists()
-    assert store.library_folder_gap() == (str(rig.root / "nothing-here"), str(rig.root), True)
+    assert store.library_folder_gap() == (server_path(rig.root / "nothing-here"), server_path(rig.root), True)
     assert not (rig.root / "nothing-here").exists()
 
 

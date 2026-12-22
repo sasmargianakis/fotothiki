@@ -41,6 +41,7 @@ from typing import Callable
 from . import noreplace
 from .library import is_image
 from .sidecar import SIDECAR_DIR, sidecar_path
+from . import fsutil
 
 EDITED_SUFFIX = "_edited"
 PART_SUFFIX = ".fotothiki-part"  # a file being copied to another drive, until it is complete
@@ -224,17 +225,28 @@ def _move_file(source: Path, target: Path) -> None:
         try:
             _check_source(source, before, target)  # the editor's save may land between the check and now
         except OSError:
-            os.unlink(target)  # our own copy, of a file that is still here and newer
+            fsutil.remove_file(target)  # our own copy, of a file that is still here and newer
             raise
     except BaseException:
         if not published:
             try:
                 if owned is not None and os.path.samestat(owned, part.lstat()):
-                    part.unlink()
+                    fsutil.remove_file(part)
             except OSError:
                 pass
         raise
-    os.unlink(source)
+    try:
+        fsutil.remove_file(source)
+    except OSError:
+        if fsutil.WINDOWS:
+            # Another program has the source open, so it stays. Take our own copy away again: a move that
+            # failed leaves the photo in one place, not two.
+            try:
+                if os.path.samestat(owned, target.lstat()):
+                    fsutil.remove_file(target)
+            except OSError:
+                pass
+        raise
 
 
 def _move_sidecar(source: Path, target: Path) -> None:
@@ -250,12 +262,12 @@ def _move_sidecar(source: Path, target: Path) -> None:
     except OSError:
         if made:
             try:
-                new.parent.rmdir()  # do not leave an empty .fotothiki behind
+                fsutil.remove_dir(new.parent)  # do not leave an empty .fotothiki behind
             except OSError:
                 pass
         raise
     try:
-        old.parent.rmdir()  # the .fotothiki folder, once nothing is left in it
+        fsutil.remove_dir(old.parent)  # the .fotothiki folder, once nothing is left in it
     except OSError:
         pass
 

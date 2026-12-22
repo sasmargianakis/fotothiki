@@ -1,3 +1,4 @@
+import sys
 import os
 import shlex
 import subprocess
@@ -5,12 +6,17 @@ import threading
 import time
 import unicodedata
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import pytest
 
-from fotothiki.core import held, sshsetup, unison as U
+from fake_exe import fake_program
+from link_support import link_dir
+from fotothiki.core import held, restic, sshsetup, unison as U
 from fotothiki.core.unison import Pair, Side, UnisonError
+
+WINDOWS = sys.platform == "win32"
+needs_sh = pytest.mark.skipif(WINDOWS, reason="this test plays the other computer with a local sh, which Windows has not")
 
 BINARY = U.find_unison()
 real = pytest.mark.skipif(BINARY is None, reason="unison is not installed")
@@ -45,20 +51,28 @@ def test_compatible():
     assert not U.compatible((2, 53, 7), (2, 51, 5))
 
 
-def fake_unison(tmp_path, output="", code=0, version="unison version 2.53.7 (ocaml 5.2.0)", extra="", name="unison"):
+def fake_unison(tmp_path, output="", code=0, version="unison version 2.53.7 (ocaml 5.2.0)", extra="", name="unison",
+                py_extra=""):
+    """A stand-in for Unison that prints ``output``. ``extra`` is shell code run first; ``py_extra`` is the same
+    promise in Python, for Windows (which has no sh): the real Unison's own arguments are ``-ui text <profile>``."""
     out = tmp_path / f"{name}.out"
     out.write_bytes(output.encode())
-    script = tmp_path / name
-    script.write_text(
-        f"""#!/bin/sh
+    sh = f"""#!/bin/sh
 case "$1" in -version) echo {shlex.quote(version)}; exit 0;; esac
 {extra}
 cat {shlex.quote(str(out))}
 exit {code}
 """
-    )
-    script.chmod(0o755)
-    return script
+    py = f"""import os, signal, sys, time
+if sys.argv[1:2] == ['-version']:
+    print({version!r})
+    sys.exit(0)
+{py_extra}
+sys.stdout.buffer.write(open({str(out)!r}, 'rb').read())
+sys.stdout.flush()
+sys.exit({code})
+"""
+    return fake_program(tmp_path / name, sh=sh, py=py)
 
 
 def test_find_unison_honours_env(tmp_path, monkeypatch):
@@ -91,15 +105,16 @@ def test_local_unison_too_old(tmp_path):
 def test_state_dir_is_ours_and_not_unisons_default(tmp_path, monkeypatch):
     assert U.state_dir() == tmp_path / "state dir"
     monkeypatch.delenv("FOTOTHIKI_SYNC_STATE")
-    assert U.state_dir() == tmp_path / "home" / ".fotothiki-sync" / "unison"
+    if WINDOWS:  # next to the app's settings, not in the profile root
+        monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
+        assert U.state_dir() == tmp_path / "roaming" / "Fotothiki" / "sync" / "unison"
+    else:
+        assert U.state_dir() == tmp_path / "home" / ".fotothiki-sync" / "unison"
 
 
 def test_keep_awake_command_reason(monkeypatch):
-    import sys
-
-    from fotothiki.core import restic
-
     monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(restic, "_WINDOWS", False, raising=False)  # Windows asks the system itself, no helper program
     monkeypatch.setattr(restic.shutil, "which", lambda name: f"/usr/bin/{name}")
     argv = restic.keep_awake_command(7, "A sync is running")
     assert "--why=A sync is running" in argv and "--pid=7" in argv
@@ -139,6 +154,16 @@ def test_remote_root_is_an_ssh_url_with_a_double_slash(tmp_path):
     assert not local.remote and local.root == str(tmp_path / "x y")
 
 
+def test_the_other_computers_folder_is_always_a_posix_path(tmp_path):
+    """On Windows a plain ``Path("/Users/alex/Pictures")`` would turn into backslashes."""
+    for given in (Path("/Users/alex/Pictures/Photo Library"), PurePosixPath("/Users/alex/Pictures/Photo Library"),
+                  PureWindowsPath("/Users/alex/Pictures/Photo Library")):
+        side = Side("MacBook Pro", given, "alex-laptop", ssh_target(tmp_path), "/opt/homebrew/bin/unison", "/Users/alex")
+        assert isinstance(side.path, PurePosixPath) and str(side.path) == "/Users/alex/Pictures/Photo Library"
+        assert side.root == "ssh://alex@mac.example.test//Users/alex/Pictures/Photo Library"
+        assert "\\" not in side.held_dir and "\\" not in side.incoming
+
+
 def replace_home(side):
     from dataclasses import replace
 
@@ -166,9 +191,12 @@ def test_profile_for_a_remote_side(tmp_path):
     assert not any(ln.startswith(("force", "forcepartial")) for ln in lines)
     # ssh: Unison splits at spaces and understands only backslash, so spaces are escaped; the port is an ssh option
     sshargs = next(ln for ln in lines if ln.startswith("sshargs = "))
-    assert "-i " + str(pair.b.ssh.key_file).replace(" ", "\\ ") in sshargs
+    key, known = (sshsetup._ssh_path(f) for f in (pair.b.ssh.key_file, pair.b.ssh.known_hosts))
+    assert "-i " + key.replace(" ", "\\ ") in sshargs
     assert "-p 2222" in sshargs and "BatchMode=yes" in sshargs
-    assert 'UserKnownHostsFile="' + str(pair.b.ssh.known_hosts).replace(" ", "\\ ") + '"' in sshargs
+    assert 'UserKnownHostsFile="' + known.replace(" ", "\\ ") + '"' in sshargs
+    if WINDOWS:  # ssh reads a backslash inside the quotes as an escape: forward slashes only
+        assert "\\\\" not in sshargs.replace("\\ ", "")
     servercmd = next(ln for ln in lines if ln.startswith("servercmd = "))
     assert servercmd == (
         "servercmd = UNISONBACKUPDIR='/Users/alex/Pictures/Photo\\ Library/.fotothiki-held/incoming' "
@@ -180,6 +208,7 @@ def test_profile_for_a_remote_side(tmp_path):
     assert f"sshcmd = {script}" in U.build_profile(pair, preview=True, ssh_script=script).splitlines()
 
 
+@needs_sh
 def test_remote_ssh_script_keeps_ssh_messages_out_of_the_output(tmp_path):
     """ssh makes its stderr non-blocking; shared with Unison's stdout that made Unison die with Sys_blocked_io once
     the pipe was full. The script gives ssh a file for stderr and leaves stdout (Unison's protocol) alone."""
@@ -208,10 +237,15 @@ def test_profile_apply_options(tmp_path):
     assert f"forcepartial = Path x/y.ARW -> {pair.root('a')}" in lines  # properties only: towards a
     assert not any(ln.startswith("no") and "=" in ln and ln.split("=")[0].strip() in ("nocreation", "noupdate") for ln in lines)
     # a drive on this computer is reached through the local-server script, with its own variables
-    assert pair.root("b").startswith("ssh://fotothiki@localhost//")
-    assert any(ln.startswith("sshcmd = ") and ln.endswith("local-server.sh") for ln in lines)
     server = next(ln for ln in lines if ln.startswith("servercmd = "))
-    assert "UNISONLOCALHOSTNAME=drive" in server and "drive\\ lib/.fotothiki-held/incoming" in server
+    if WINDOWS:  # a drive path starts with its letter; the variables come from the environment (local-server.cmd)
+        assert pair.root("b") == f"ssh://fotothiki@localhost/{pair.b.path.as_posix()}"
+        assert any(ln.startswith("sshcmd = ") and ln.endswith("local-server.cmd") for ln in lines)
+        assert server == "servercmd = unison"  # the program comes from the environment (FOTOTHIKI_SERVER_PROGRAM)
+    else:
+        assert pair.root("b").startswith("ssh://fotothiki@localhost//")
+        assert any(ln.startswith("sshcmd = ") and ln.endswith("local-server.sh") for ln in lines)
+        assert "UNISONLOCALHOSTNAME=drive" in server and "drive\\ lib/.fotothiki-held/incoming" in server
     with pytest.raises(ValueError):
         U.plan(U.Preview([]), force="x")
 
@@ -221,6 +255,7 @@ def test_glob_escape():
     assert U.glob_escape("Αγία Γαλήνη/x.jpg") == "Αγία Γαλήνη/x.jpg"
 
 
+@needs_sh
 def test_local_server_script_runs_the_command_in_a_shell(tmp_path):
     script = U._ensure_local_server(tmp_path)
     assert os.access(script, os.X_OK)
@@ -431,7 +466,7 @@ def test_expand_plan_counts_files_in_folders_local(tmp_path):
     (pair.a.path / "newd [1]" / ".DS_Store").write_text("junk")
     (pair.a.path / "newd [1]" / "sub" / ".fotothiki").mkdir()
     (pair.a.path / "newd [1]" / "sub" / ".fotothiki" / "b b.ARW.json").write_text("{}")
-    (pair.a.path / "newd [1]" / "link").symlink_to(pair.a.path)
+    link_dir(pair.a.path / "newd [1]" / "link", pair.a.path)  # a link is never followed (a junction on Windows)
     (pair.b.path / "gone").mkdir()
     (pair.b.path / "gone" / "x.jpg").write_text("1")
     pv = U.Preview([
@@ -447,6 +482,7 @@ def test_expand_plan_counts_files_in_folders_local(tmp_path):
     assert single.files == (("single.jpg", 4),)
 
 
+@needs_sh
 def test_list_files_remote_through_a_local_shell(tmp_path):
     root = tmp_path / "my lib"
     (root / "Νέο Άλμπουμ" / "sub").mkdir(parents=True)
@@ -573,14 +609,22 @@ def test_apply_writes_a_profile_and_environment(tmp_path):
     pair = local_pair(tmp_path)
     capture = tmp_path / "capture"
     extra = f'cp "$UNISON/$3.prf" {shlex.quote(str(capture))}.prf; env > {shlex.quote(str(capture))}.env; echo "$@" > {shlex.quote(str(capture))}.argv'
-    fake = fake_unison(tmp_path, "Synchronization complete at 1:00:00  (0 items transferred, 0 skipped, 0 failed)\n", extra=extra)
+    py_extra = (f"import shutil\nc = {str(capture)!r}\nshutil.copy(os.path.join(os.environ['UNISON'], sys.argv[3] + '.prf'), c + '.prf')\n"
+                "open(c + '.env', 'w', encoding='utf-8').write(''.join(f'{k}={v}\\n' for k, v in os.environ.items()))\n"
+                "open(c + '.argv', 'w').write(' '.join(sys.argv[1:]) + '\\n')\n")
+    fake = fake_unison(tmp_path, "Synchronization complete at 1:00:00  (0 items transferred, 0 skipped, 0 failed)\n", extra=extra,
+                       py_extra=py_extra)
     U.apply(pair, force="a", choices={"x y.ARW": "b"}, auto_paths=["p.ARW"], binary=fake)
     profile = Path(str(capture) + ".prf").read_text().splitlines()
     assert f"force = {pair.root('a')}" in profile and f"forcepartial = Path x y.ARW -> {pair.root('b')}" in profile
     env = dict(line.split("=", 1) for line in Path(str(capture) + ".env").read_text().splitlines() if "=" in line)
     assert env["UNISON"] == str(tmp_path / "state dir")
-    assert env["UNISONBACKUPDIR"] == str(pair.a.path / ".fotothiki-held" / "incoming")
+    assert Path(env["UNISONBACKUPDIR"]) == pair.a.path / ".fotothiki-held" / "incoming"
     assert env["UNISONLOCALHOSTNAME"] == "studio-pc"
+    if WINDOWS:  # what local-server.cmd gives the drive's own Unison, and the program it starts
+        assert Path(env[U.SERVER_BACKUP_VAR]) == pair.b.path / ".fotothiki-held" / "incoming"
+        assert env[U.SERVER_HOST_VAR] == "drive" and Path(env[U.SERVER_PROGRAM_VAR]) == fake
+        assert (tmp_path / "state dir" / "local-server.cmd").is_file()
     assert Path(str(capture) + ".argv").read_text().split()[:2] == ["-ui", "text"]
     assert list((tmp_path / "state dir").glob("*.prf")) == []  # the profile is removed after the run
     assert (pair.a.path / ".fotothiki-held").is_dir() and (pair.b.path / ".fotothiki-held").is_dir()
@@ -589,7 +633,10 @@ def test_apply_writes_a_profile_and_environment(tmp_path):
 def test_apply_seals_what_unison_held(tmp_path):
     pair = local_pair(tmp_path)
     extra = f'mkdir -p "$UNISONBACKUPDIR/Trip" && echo old > "$UNISONBACKUPDIR/Trip/a.ARW"'
-    fake = fake_unison(tmp_path, "Synchronization complete at 1:00:00  (1 item transferred, 0 skipped, 0 failed)\n", extra=extra)
+    py_extra = ("d = os.path.join(os.environ['UNISONBACKUPDIR'], 'Trip')\nos.makedirs(d)\n"
+                "open(os.path.join(d, 'a.ARW'), 'wb').write(b'old\\n')\n")
+    fake = fake_unison(tmp_path, "Synchronization complete at 1:00:00  (1 item transferred, 0 skipped, 0 failed)\n", extra=extra,
+                       py_extra=py_extra)
     result = U.apply(pair, binary=fake)
     assert result.held_a and result.held_b is None
     assert (pair.a.path / ".fotothiki-held" / result.held_a / "Trip" / "a.ARW").read_text() == "old\n"
@@ -646,10 +693,13 @@ def test_cancel_before_start_runs_nothing(tmp_path):
 
 
 def test_cancel_sends_sigint_and_returns_a_result(tmp_path):
+    """On Windows the same promise with CTRL_BREAK: the program is asked to stop and gets to answer."""
     pair = local_pair(tmp_path)
     marker = tmp_path / "got-sigint"
     extra = f"trap 'echo got > {shlex.quote(str(marker))}; exit 3' INT\necho '[BGN] Copying a.ARW from x to y'\nsleep 20 & wait"
-    fake = fake_unison(tmp_path, "", extra=extra)
+    py_extra = (f"def stop(*_):\n    open({str(marker)!r}, 'w').write('got')\n    sys.exit(3)\n"
+                "signal.signal(signal.SIGBREAK, stop)\nprint('[BGN] Copying a.ARW from x to y', flush=True)\nfor _ in range(200):\n    time.sleep(0.1)\n")
+    fake = fake_unison(tmp_path, "", extra=extra, py_extra=py_extra)
     cancel = threading.Event()
     threading.Timer(0.8, cancel.set).start()
     started = time.monotonic()
@@ -661,7 +711,8 @@ def test_cancel_sends_sigint_and_returns_a_result(tmp_path):
 def test_cancel_kills_a_unison_that_ignores_sigint(tmp_path, monkeypatch):
     monkeypatch.setattr(U, "_CANCEL_GRACE", 0.5)
     pair = local_pair(tmp_path)
-    fake = fake_unison(tmp_path, "", extra="trap '' INT\nsleep 30 & wait")
+    fake = fake_unison(tmp_path, "", extra="trap '' INT\nsleep 30 & wait",
+                       py_extra="signal.signal(signal.SIGBREAK, signal.SIG_IGN)\nfor _ in range(300):\n    time.sleep(0.1)\n")
     cancel = threading.Event()
     threading.Timer(0.5, cancel.set).start()
     started = time.monotonic()
@@ -671,7 +722,8 @@ def test_cancel_kills_a_unison_that_ignores_sigint(tmp_path, monkeypatch):
 
 def test_preview_cancel_raises(tmp_path, monkeypatch):
     monkeypatch.setattr(U, "_CANCEL_GRACE", 0.5)
-    fake = fake_unison(tmp_path, "", extra="trap 'exit 3' INT\nsleep 30 & wait")
+    fake = fake_unison(tmp_path, "", extra="trap 'exit 3' INT\nsleep 30 & wait",
+                       py_extra="signal.signal(signal.SIGBREAK, lambda *_: sys.exit(3))\nfor _ in range(300):\n    time.sleep(0.1)\n")
     cancel = threading.Event()
     threading.Timer(0.5, cancel.set).start()
     with pytest.raises(UnisonError) as err:
@@ -694,6 +746,7 @@ def local_shell(script: str) -> str:
     return subprocess.run(["sh", "-s"], input=script, capture_output=True, text=True).stdout
 
 
+@needs_sh
 def test_remote_probe_through_a_local_shell(tmp_path, monkeypatch):
     home = tmp_path / "home"
     (home / "Pictures" / "My Lib").mkdir(parents=True)
@@ -711,6 +764,7 @@ def test_remote_probe_through_a_local_shell(tmp_path, monkeypatch):
     assert U.remote_probe(ssh_target(tmp_path), "~", local_shell).abs_path == str(home.resolve())
 
 
+@needs_sh
 def test_remote_probe_without_unison(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", "/nonexistent")
     script = U.probe_script("~/x")
@@ -750,15 +804,22 @@ def fake_ssh(tmp_path, log: Path | None = None) -> Path:
 
 def test_remote_runner_feeds_the_script_on_stdin(tmp_path):
     log = tmp_path / "ssh.log"
-    ssh = tmp_path / "ssh-for-runner"
-    ssh.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {shlex.quote(str(log))}\nexec sh -s\n')
-    ssh.chmod(0o755)
+    ssh = fake_program(
+        tmp_path / "ssh-for-runner",
+        sh=f'#!/bin/sh\nprintf "%s\\n" "$@" > {shlex.quote(str(log))}\nexec sh -s\n',
+        py=("import sys\n"
+            f"open({str(log)!r}, 'w').write(''.join(a + '\\n' for a in sys.argv[1:]))\n"
+            "sys.stdout.buffer.write(sys.stdin.buffer.read())\n"),  # no sh here: the script itself comes back
+    )
     run = U.make_remote_runner(ssh_target(tmp_path), ssh_command=str(ssh))
-    assert run("echo hello; echo 'ünï'\n") == "hello\nünï\n"
+    script = "echo hello; echo 'ünï'\n"
+    # Windows: the script must reach the other computer's sh with plain "\n", never "\r\n" (sh reads \r as text)
+    assert run(script) == (script if WINDOWS else "hello\nünï\n")
     argv = log.read_text().splitlines()
     assert argv[-3:] == ["alex@mac.example.test", "sh", "-s"]
     assert "-p" in argv and "2222" in argv and "BatchMode=yes" in argv
     assert any("App Support" in a for a in argv)
+    assert (sshsetup._ssh_path(ssh_target(tmp_path).key_file) in argv)
 
 
 @pytest.mark.parametrize(
@@ -772,9 +833,8 @@ def test_remote_runner_feeds_the_script_on_stdin(tmp_path):
     ],
 )
 def test_remote_runner_explains_ssh_failures(tmp_path, stderr, code, needle):
-    ssh = tmp_path / "bad-ssh"
-    ssh.write_text(f"#!/bin/sh\necho {shlex.quote(stderr)} >&2\nexit 255\n")
-    ssh.chmod(0o755)
+    ssh = fake_program(tmp_path / "bad-ssh", sh=f"#!/bin/sh\necho {shlex.quote(stderr)} >&2\nexit 255\n",
+                       py=f"import sys\nsys.stderr.write({stderr + chr(10)!r})\nsys.exit(255)\n")
     run = U.make_remote_runner(ssh_target(tmp_path), ssh_command=str(ssh))
     with pytest.raises(UnisonError) as err:
         run("true\n")
@@ -782,9 +842,8 @@ def test_remote_runner_explains_ssh_failures(tmp_path, stderr, code, needle):
 
 
 def test_remote_runner_a_failing_script_is_not_a_connection_problem(tmp_path):
-    ssh = tmp_path / "ok-ssh"
-    ssh.write_text("#!/bin/sh\nexec sh -s\n")
-    ssh.chmod(0o755)
+    ssh = fake_program(tmp_path / "ok-ssh", sh="#!/bin/sh\nexec sh -s\n",
+                       py="import sys\nsys.stdin.buffer.read()\nsys.stderr.write('broken\\n')\nsys.exit(4)\n")
     run = U.make_remote_runner(ssh_target(tmp_path), ssh_command=str(ssh))
     with pytest.raises(UnisonError) as err:
         run("echo broken >&2; exit 4\n")
@@ -1034,6 +1093,11 @@ def test_greek_folder_stored_two_ways_is_one_folder(tmp_path):
 def test_names_with_spaces_and_glob_characters(lib):
     names = ["we ird[1]{a}*?/f[1]*.jpg", "we ird[1]{a}*?/f1x.jpg", "a  b/c d.ARW", "#hash/x.jpg", "100% [raw]/{x}.ARW",
              "back\\slash/x.ARW", "comma,dir/a,b.jpg", "tilde~/x.jpg"]
+    pick, lookalike = "we ird[1]{a}*?/f[1]*.jpg", "we ird[1]{a}*?/f1x.jpg"
+    if WINDOWS:  # Windows names cannot hold * ? or a backslash: the glob characters left are enough, and the look-alike
+        names = ["we ird[1]{a}/f[1].jpg", "we ird[1]{a}/f1.jpg", "a  b/c d.ARW", "#hash/x.jpg", "100% [raw]/{x}.ARW",
+                 "comma,dir/a,b.jpg", "tilde~/x.jpg"]
+        pick, lookalike = "we ird[1]{a}/f[1].jpg", "we ird[1]{a}/f1.jpg"
     for n in names:
         lib.put(lib.a, n, "v1")
     assert lib.apply(force="a").ok and lib.same()
@@ -1042,11 +1106,10 @@ def test_names_with_spaces_and_glob_characters(lib):
         lib.put(lib.b, n, "edited on b!")
     assert sorted(c.path for c in lib.plan().conflicts) == sorted(names)
     # choose for one name only: its look-alikes must stay untouched (the path is a glob, so it has to be escaped)
-    pick = "we ird[1]{a}*?/f[1]*.jpg"
     result = lib.apply(choices={pick: "b"})
     assert len(result.skipped) == len(names) - 1 and result.transferred == 1
     assert (lib.a / pick).read_text() == "edited on b!"
-    assert (lib.a / "we ird[1]{a}*?/f1x.jpg").read_text() == "edited on a"
+    assert (lib.a / lookalike).read_text() == "edited on a"
     # every one of them can be chosen, in one run, in both directions
     choices = {n: ("a" if i % 2 else "b") for i, n in enumerate(names)}
     result = lib.apply(choices=choices)
@@ -1059,6 +1122,7 @@ def test_names_with_spaces_and_glob_characters(lib):
 
 
 @real
+@pytest.mark.skipif(WINDOWS, reason="a Windows name cannot hold the > of an arrow")
 def test_a_name_with_an_arrow_can_be_chosen(lib):
     name = "Trip/a -> b.ARW"
     lib.put(lib.a, name, "v1")
@@ -1115,6 +1179,7 @@ def test_stale_profiles_do_not_pile_up_and_archives_stay_in_our_folder(lib, tmp_
 
 
 @real
+@needs_sh
 def test_a_remote_side_through_a_fake_ssh(tmp_path):
     """The whole remote code path (roots, sshargs with spaces, servercmd and its quoting, held folder) with a
     local shell instead of a network."""
@@ -1160,6 +1225,7 @@ def test_a_remote_side_through_a_fake_ssh(tmp_path):
 
 
 @real
+@needs_sh
 def test_a_missing_remote_library_folder_is_reported_and_never_created(tmp_path):
     ssh = fake_ssh(tmp_path)
     missing = tmp_path / "remote home" / "no such folder"
@@ -1193,9 +1259,9 @@ def test_a_broken_remote_unison_is_reported_as_missing(tmp_path):
 @real
 def test_ssh_messages_from_the_log_explain_a_failed_run(tmp_path):
     """ssh's messages are in a file now, not in Unison's output: they still decide the error."""
-    ssh = tmp_path / "ssh-refused"
-    ssh.write_text('#!/bin/sh\necho "ssh: connect to host x port 22: Connection refused" >&2\nexit 255\n')
-    ssh.chmod(0o755)
+    ssh = fake_program(tmp_path / "ssh-refused",
+                       sh='#!/bin/sh\necho "ssh: connect to host x port 22: Connection refused" >&2\nexit 255\n',
+                       py="import sys\nsys.stderr.write('ssh: connect to host x port 22: Connection refused\\n')\nsys.exit(255)\n")
     side = Side("MacBook Pro", tmp_path / "remote", "macbook", ssh_target(tmp_path), str(BINARY), str(tmp_path),
                 str(ssh))
     a = tmp_path / "pc lib"
@@ -1204,7 +1270,7 @@ def test_ssh_messages_from_the_log_explain_a_failed_run(tmp_path):
     with pytest.raises(UnisonError) as err:
         U.preview(pair, run_remote=lambda script: "")
     assert err.value.code == "unreachable" and "MacBook Pro" in err.value.message
-    assert not list(U.state_dir().glob("*.ssh.log"))  # the run's log is removed
+    assert not list(U.state_dir().glob("*.ssh.log"))  # the run's log is removed (Windows has none: ssh speaks on Unison's output)
 
 
 def test_unreachable_messages_name_the_computer(tmp_path):
@@ -1213,3 +1279,330 @@ def test_unreachable_messages_name_the_computer(tmp_path):
     with pytest.raises(UnisonError) as err:
         U.preview(pair, binary=fake, run_remote=lambda script: "")
     assert err.value.code == "unreachable" and err.value.message.startswith("MacBook Pro did not answer")
+
+
+# ---------------------------------------------------------------------------
+# Windows: finding Unison, the profile for a drive, the roots as Unison prints them
+# (the forms are checked on every platform with ``U._WINDOWS`` set; the .cmd and the real run only on Windows)
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def as_windows(monkeypatch):
+    monkeypatch.setattr(U, "_WINDOWS", True)
+
+
+def windows_pair(a="C:/Users/me/Pictures/Library", b="E:/Photos"):
+    return Pair(Side("This computer", PureWindowsPath(a), "studio-pc"), Side("2TBnvme", PureWindowsPath(b), "tbnvme"), fat=True)
+
+
+def test_windows_finds_unison_next_to_the_app_before_the_usual_places(tmp_path, monkeypatch, as_windows):
+    app = tmp_path / "Programs" / "Fotothiki"
+    (app / "unison").mkdir(parents=True)
+    monkeypatch.setattr(sys, "executable", str(app / "Fotothiki.exe"))
+    for name in ("LOCALAPPDATA", "USERPROFILE", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "FOTOTHIKI_UNISON"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(U.shutil, "which", lambda name: None)
+    monkeypatch.setattr(U, "_usable", lambda p: p.is_file())
+    assert U.find_unison() is None
+    inner = app / "unison" / "unison.exe"
+    inner.write_text("x")
+    assert U.find_unison() == inner  # the installer's own subfolder
+    beside = app / "unison.exe"
+    beside.write_text("x")
+    assert U.find_unison() == beside  # next to Fotothiki.exe comes first
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    links = tmp_path / "local" / "Microsoft" / "WinGet" / "Links"
+    links.mkdir(parents=True)
+    (links / "unison.exe").write_text("x")
+    assert U.find_unison() == beside
+    beside.unlink()
+    inner.unlink()
+    assert U.find_unison() == links / "unison.exe"  # a winget install
+    monkeypatch.setattr(U.shutil, "which", lambda name: "C:/tools/unison.exe")
+    assert U.find_unison() == Path("C:/tools/unison.exe")  # PATH before the places
+
+
+def test_windows_profile_for_a_drive_uses_a_local_server_cmd_and_one_name_for_every_letter(as_windows, monkeypatch, tmp_path):
+    monkeypatch.setenv("FOTOTHIKI_SYNC_STATE", str(tmp_path / "state"))
+    pair = windows_pair()
+    lines = U.build_profile(pair, preview=False, force="a", local_program="C:\\Program Files\\Unison\\unison.exe").splitlines()
+    assert lines[1] == "root = " + str(PureWindowsPath("C:/Users/me/Pictures/Library"))
+    assert lines[2] == "root = ssh://fotothiki@localhost/E:/Photos"
+    assert f"sshcmd = {tmp_path / 'state' / 'local-server.cmd'}" in lines
+    assert "servercmd = unison" in lines  # the script ignores it: the program's path is not on cmd's command line
+    assert not any("Program" in ln for ln in lines)
+    assert not any(ln.startswith("servercmd") and "UNISONBACKUPDIR" in ln for ln in lines)  # that is in the environment
+    # a drive that comes back as F: is the same pair: its archive is filed under one name
+    assert "rootalias = //tbnvme/E:/Photos -> //tbnvme/DRIVE/Photos" in lines
+    assert "rootalias = //studio-pc/C:/Users/me/Pictures/Library -> //studio-pc/DRIVE/Users/me/Pictures/Library" in lines
+    other = U.build_profile(windows_pair(b="F:/Photos"), preview=False, force="a").splitlines()
+    assert "rootalias = //tbnvme/F:/Photos -> //tbnvme/DRIVE/Photos" in other
+    unc = U.build_profile(windows_pair(b="//nas/photos/lib"), preview=False).splitlines()
+    assert not any("//nas" in ln and ln.startswith("rootalias") for ln in unc)
+    assert "root = ssh://fotothiki@localhost///nas/photos/lib" in unc
+
+
+def test_windows_uses_its_own_ssh_as_unisons_sshcmd(tmp_path, monkeypatch, as_windows):
+    ssh_exe = "C:/Windows/System32/OpenSSH/ssh.exe"
+    monkeypatch.setattr(sshsetup, "ssh_program", lambda: ssh_exe)
+    fake = fake_unison(tmp_path)
+    pair = Pair(Side("This computer", tmp_path / "lib", "studio-pc"), remote_side(tmp_path))
+    (tmp_path / "lib").mkdir()
+    prepared = U._prepare(pair, preview=True, force=None, choices=None, auto_paths=(), run_remote=lambda script: "",
+                          binary=fake, cancel=None, seal_old=False)
+    text = prepared.profile.read_text()
+    prepared.profile.unlink()
+    lines = text.splitlines()
+    assert f"sshcmd = {Path(ssh_exe)}" in lines  # no remote-ssh.sh: ssh's messages stay on Unison's output
+    assert prepared.ssh_log is None and not (U.state_dir() / "remote-ssh.sh").exists()
+    assert not any(U.SSH_LOG_VAR in k or U.SSH_PROGRAM_VAR in k for k in prepared.env)
+    assert "UNISONBACKUPDIR=/Users/alex/Pictures/Photo\\ Library/.fotothiki-held/incoming" not in text  # not a local server
+    assert any(ln.startswith("servercmd = UNISONBACKUPDIR='/Users/alex/Pictures/Photo") for ln in lines)  # for the other computer's sh
+    assert not any(ln.startswith("rootalias") and "alex" in ln for ln in lines)
+
+
+def test_a_test_ssh_command_replaces_the_windows_ssh(tmp_path, monkeypatch, as_windows):
+    monkeypatch.setattr(sshsetup, "ssh_program", lambda: "C:/Windows/System32/OpenSSH/ssh.exe")
+    fake = fake_unison(tmp_path)
+    (tmp_path / "lib").mkdir()
+    pair = Pair(Side("This computer", tmp_path / "lib", "studio-pc"), remote_side(tmp_path, ssh_command="C:/fake/ssh.exe"))
+    prepared = U._prepare(pair, preview=True, force=None, choices=None, auto_paths=(), run_remote=lambda script: "",
+                          binary=fake, cancel=None, seal_old=False)
+    lines = prepared.profile.read_text().splitlines()
+    prepared.profile.unlink()
+    assert "sshcmd = C:/fake/ssh.exe" in lines
+
+
+def test_windows_roots_as_unison_prints_them(as_windows):
+    pair = windows_pair(b="e:/Photos")  # the letter as the user's folder dialog gave it
+    forms = U._root_forms(pair, "b")
+    for form in ("//tbnvme/E:/Photos", "//tbnvme/e:/Photos", "e:/Photos", "E:/Photos", "e:\\Photos"):
+        assert form in forms, form
+    reader = U._ApplyReader(pair, None)
+    reader.feed("[BGN] Copying x.jpg from C:/Users/me/Pictures/Library to //tbnvme/E:/Photos")
+    reader.feed("[BGN] Updating file y.jpg from //tbnvme/E:/Photos to C:/Users/me/Pictures/Library")
+    reader.feed("[BGN] Deleting z.jpg from //tbnvme/E:/Photos")
+    assert reader.result.copied_to_b == ["x.jpg"] and reader.result.copied_to_a == ["y.jpg"]
+    assert reader.result.deleted_on_b == ["z.jpg"]
+
+
+def test_names_windows_cannot_hold_are_explained_in_plain_words(monkeypatch):
+    unix = "The name of this Unix file is not allowed under Windows.  (File 'a:b.txt')"
+    case = "Two or more files on a case-sensitive system have names identical except for case.  They cannot be synchronized."
+    pair = windows_pair()
+    for windows in (True, False):
+        monkeypatch.setattr(U, "_WINDOWS", windows)
+        reader = U._ApplyReader(pair, None)
+        reader.feed(f"  skipped: a:b.txt ({unix})")
+        reader.feed(f"  skipped: foo.txt ({case})")
+        reader.feed("  skipped: c.txt (contents changed on both sides)")
+        (p1, w1), (p2, w2), (p3, w3) = reader.result.skipped
+        assert (p1, p2, p3) == ("a:b.txt", "foo.txt", "c.txt") and w3 == "contents changed on both sides"
+        if windows:
+            assert "Windows cannot keep this name" in w1 and "stays on the other computer" in w1
+            assert "capital letters" in w2 and "Unix" not in w1 + w2
+        else:
+            assert w1.startswith("The name of this Unix file") and w2.startswith("Two or more files")
+
+
+@pytest.mark.skipif(not WINDOWS, reason="local-server.cmd is the Windows form of the local-server script")
+def test_local_server_cmd_runs_the_command_with_the_drives_own_variables(tmp_path):
+    script = U._ensure_local_server(tmp_path)
+    assert script.name == "local-server.cmd" and U._ensure_local_server(tmp_path) == script
+    show = tmp_path / "show.py"
+    show.write_text("import os, sys\nprint(os.environ['UNISONBACKUPDIR'])\nprint(os.environ['UNISONLOCALHOSTNAME'])\n"
+                    "print(os.environ['HOME'])\nsys.exit(7)\n")
+    env = {**os.environ, U.SERVER_BACKUP_VAR: "D:/Photo Library/.fotothiki-held/incoming", U.SERVER_HOST_VAR: "tbnvme",
+           U.SERVER_PROGRAM_VAR: sys.executable}
+    env.pop("HOME", None)
+    # Unison calls it like ssh: five words, then the program (here ignored: it comes from the environment) and its arguments
+    done = subprocess.run([str(script), "-l", "fotothiki", "localhost", "-e", "none", "ignored", str(show)],
+                          capture_output=True, text=True, env=env)
+    assert done.stdout.splitlines() == ["D:/Photo Library/.fotothiki-held/incoming", "tbnvme", os.environ["USERPROFILE"]]
+    assert done.returncode == 7  # Unison's own exit code reaches the caller
+
+
+@pytest.mark.skipif(not WINDOWS, reason="the process tree of a run is ended with taskkill on Windows")
+def test_windows_cancel_ends_the_whole_tree_of_a_run(tmp_path):
+    """A program that ignores CTRL_BREAK and starts a child of its own: after the grace period both are gone."""
+    child = tmp_path / "child.txt"
+    (tmp_path / "child.py").write_text(f"import os, time\nopen({str(child)!r}, 'w').write(str(os.getpid()))\ntime.sleep(60)\n")
+    py = ("import signal, subprocess, sys, time\n"
+          f"p = subprocess.Popen([sys.executable, {str(tmp_path / 'child.py')!r}])\n"
+          "signal.signal(signal.SIGBREAK, signal.SIG_IGN)\n"
+          "for _ in range(600):\n    time.sleep(0.1)\n")
+    fake = fake_program(tmp_path / "tree", sh="", py=py)
+    cancel = threading.Event()
+    seen = []
+    old = U._CANCEL_GRACE
+    U._CANCEL_GRACE = 0.5
+    try:
+        threading.Timer(1.5, cancel.set).start()
+        out = U._run_unison([str(fake)], dict(os.environ), cancel=cancel, on_line=seen.append)
+    finally:
+        U._CANCEL_GRACE = old
+    assert out.cancelled and child.exists()
+    pid = int(child.read_text())
+    time.sleep(0.5)
+    tasks = subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True).stdout
+    assert str(pid) not in tasks
+
+
+@pytest.mark.skipif(WINDOWS, reason="a POSIX permission bit")
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root can search any folder")
+def test_list_local_leaves_out_what_it_cannot_look_at(tmp_path):
+    (tmp_path / "Trip" / "locked").mkdir(parents=True)
+    (tmp_path / "Trip" / "a.jpg").write_bytes(b"aa")
+    (tmp_path / "Trip" / "locked" / "b.jpg").write_bytes(b"b")
+    os.chmod(tmp_path / "Trip" / "locked", 0o444)  # listable, not searchable
+    try:
+        assert U._list_local(tmp_path, ["Trip"]) == {"Trip": [("Trip/a.jpg", 2)]}
+    finally:
+        os.chmod(tmp_path / "Trip" / "locked", 0o755)
+
+
+@pytest.mark.skipif(not WINDOWS, reason="local-server.cmd is run by cmd.exe")
+@pytest.mark.parametrize("bad", ["a&b", "a^b", "100%PATH%", "u&mkdir PWNED&rem"])
+def test_local_server_cmd_is_never_put_in_a_folder_cmd_would_misread(tmp_path, monkeypatch, bad):
+    safe = tmp_path / "safe"
+    monkeypatch.setenv("LOCALAPPDATA", str(safe))
+    monkeypatch.chdir(tmp_path)
+    script = U._ensure_local_server(tmp_path / bad)
+    assert not any(c in str(script) for c in "&^%") and script.is_file()
+    show = tmp_path / "show.py"
+    show.write_text("print('ran')\n")
+    env = {**os.environ, U.SERVER_BACKUP_VAR: "D:/x", U.SERVER_HOST_VAR: "h", U.SERVER_PROGRAM_VAR: sys.executable}
+    done = subprocess.run([str(script), "-l", "fotothiki", "localhost", "-e", "none", "unison", str(show)],
+                          capture_output=True, text=True, env=env)
+    assert done.stdout.split() == ["ran"] and not (tmp_path / "PWNED").exists()
+
+
+@pytest.mark.skipif(not WINDOWS, reason="local-server.cmd is run by cmd.exe")
+def test_local_server_cmd_without_a_safe_folder_says_so(tmp_path, monkeypatch):
+    for var in ("LOCALAPPDATA", "APPDATA", "ProgramData", "PUBLIC"):
+        monkeypatch.delenv(var, raising=False)
+    with pytest.raises(U.UnisonError) as err:
+        U._ensure_local_server(tmp_path / "a&b")
+    assert err.value.code == "no_server_folder"
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows names are not case sensitive")
+def test_a_root_given_in_another_case_is_still_the_roots_name(tmp_path):
+    (tmp_path / "Photos").mkdir()
+    given = str(tmp_path / "photos").replace("\\", "/")
+    pair = Pair(Side("This computer", PureWindowsPath("C:/Lib"), "studio-pc"), Side("Drive", PureWindowsPath(given), "tbnvme"))
+    on_disk = U._true_case(given)
+    assert on_disk.endswith("/Photos")
+    assert on_disk in {f for f in U._root_forms(pair, "b")} or on_disk.lstrip("/") in "".join(U._root_forms(pair, "b"))
+    lines = U._root_aliases(pair)
+    drive = on_disk[0].upper()
+    assert any(ln.startswith(f"rootalias = //tbnvme/{drive}:") and "/Photos ->" in ln for ln in lines)
+    assert any("/photos ->" in ln for ln in lines)
+    reader = U._ApplyReader(pair, None)
+    reader.feed(f"[BGN] Copying f2.txt from C:/Lib to //tbnvme/{on_disk[0].upper()}{on_disk[1:]}")
+    assert reader.result.copied_to_b == ["f2.txt"]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Job Objects exist on Windows only")
+def test_ending_a_run_also_ends_what_unison_left_behind_when_it_is_gone(tmp_path):
+    import subprocess
+    import time
+
+    pidfile = tmp_path / "child.pid"
+    code = (
+        "import subprocess,sys,time;"
+        "c=subprocess.Popen([sys.executable,'-c','import time;time.sleep(300)']);"
+        f"open(r'{pidfile}','w').write(str(c.pid));time.sleep(300)"
+    )
+    proc = subprocess.Popen([sys.executable, "-c", code], **U._spawn_flags())
+    try:
+        U._job_attach(proc)
+        assert proc._fotothiki_job
+        for _ in range(100):
+            if pidfile.exists() and pidfile.read_text():
+                break
+            time.sleep(0.1)
+        child = int(pidfile.read_text())
+
+        def alive(pid):
+            out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True).stdout
+            return str(pid) in out
+
+        assert alive(child)
+        subprocess.run(["taskkill", "/F", "/PID", str(proc.pid)], capture_output=True)  # the parent dies by itself
+        proc.wait(timeout=10)
+        assert alive(child)
+        U._kill_group(proc)
+        for _ in range(50):
+            if not alive(child):
+                break
+            time.sleep(0.1)
+        assert not alive(child)
+        assert proc._fotothiki_job is None
+    finally:
+        U._kill_group(proc)
+        proc.kill()
+        proc.wait()
+
+
+def test_a_run_without_a_job_is_ended_as_before():
+    import subprocess
+
+    proc = subprocess.Popen([sys.executable, "-c", "import time;time.sleep(300)"], **({} if WINDOWS else {"start_new_session": True}))
+    try:
+        assert getattr(proc, "_fotothiki_job", None) is None
+        U._job_end(proc)  # nothing to end: no error
+        U._kill_group(proc)
+        proc.wait(timeout=10)
+        assert proc.returncode is not None
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+
+
+def test_a_windows_unison_ended_from_outside_is_not_a_finished_sync(tmp_path, monkeypatch):
+    """taskkill / End task give exit code 1 and no closing line: that is an error, as a signal is on POSIX."""
+    monkeypatch.setattr(U, "_WINDOWS", True)
+    monkeypatch.setattr(U, "_run_unison", lambda *a, **k: U._Outcome(1, [], False))
+    with pytest.raises(U.UnisonError):
+        U.apply(local_pair(tmp_path), binary=fake_unison(tmp_path))
+
+
+def test_a_windows_unison_with_its_closing_line_and_code_1_is_finished(tmp_path, monkeypatch):
+    monkeypatch.setattr(U, "_WINDOWS", True)
+
+    def run(argv, env, on_line=None, **k):
+        on_line("Synchronization complete at 10:00:00  (1 item transferred, 1 skipped, 0 failed)")
+        return U._Outcome(1, [], False)
+
+    monkeypatch.setattr(U, "_run_unison", run)
+    result = U.apply(local_pair(tmp_path), binary=fake_unison(tmp_path))
+    assert result.finished
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Job Objects exist on Windows only")
+def test_run_unison_ends_a_helper_left_behind_when_the_parent_is_gone(tmp_path):
+    """Through _run_unison itself: the parent starts a child that holds the pipe and exits; the run returns and the child is gone."""
+    pidfile = tmp_path / "child.pid"
+    py = ("import os, subprocess, sys, time\n"
+          "c = subprocess.Popen([sys.executable, '-c', 'import time;time.sleep(300)'])\n"
+          f"open({str(pidfile)!r}, 'w').write(str(c.pid))\n"
+          "time.sleep(1.5)\nos._exit(0)\n")
+    fake = fake_program(tmp_path / "orphan", sh="", py=py)
+    t0 = time.monotonic()
+    out = U._run_unison([str(fake)], dict(os.environ))
+    assert time.monotonic() - t0 < 30 and out.code == 0
+    pid = int(pidfile.read_text())
+    for _ in range(50):
+        if str(pid) not in subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True).stdout:
+            break
+        time.sleep(0.1)
+    assert str(pid) not in subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True).stdout
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Job Objects exist on Windows only")
+def test_job_attach_to_a_finished_process_falls_back_quietly():
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    U._job_attach(proc)
+    assert proc._fotothiki_job is None
+    U._kill_group(proc)

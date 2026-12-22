@@ -40,7 +40,7 @@ Items marked "not verified" were not checked against the actual 2.0.0 artifact.
 
 | Component | Version | Licence (SPDX) | Copyright line | Licence text in `licenses/` | Upstream |
 |---|---|---|---|---|---|
-| Fotothiki (this project) | 2.3.0 | GPL-3.0-or-later | Copyright (C) 2026 Stylianos Asmargianakis, Guru-host | `LICENSE` (top level) | this repository |
+| Fotothiki (this project) | 2.4.0 | GPL-3.0-or-later | Copyright (C) 2026 Stylianos Asmargianakis, Guru-host | `LICENSE` (top level) | this repository |
 | PySide6-Essentials (Qt for Python) and shiboken6 | 6.12.1 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only (also offered commercially) | Copyright (C) The Qt Company Ltd. | `LGPL-3.0.txt`, `../LICENSE` (GPL-3.0) | https://code.qt.io/cgit/pyside/pyside-setup.git (tag v6.12.1) |
 | Qt (the shared libraries inside PySide6: Core, DBus, Gui, Network, OpenGL, OpenGLWidgets, Svg, Widgets, plus plugins) | 6.12.1 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only (also offered commercially) | Copyright (C) The Qt Company Ltd. and others | `LGPL-3.0.txt`, `../LICENSE` | https://download.qt.io/official_releases/qt/6.12/6.12.1/ |
 | numpy (with OpenBLAS, LAPACK, pocketfft, Highway, x86-simd-sort, SVML, libdivide and others) | 2.5.5 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | Copyright (c) 2005-2025, NumPy Developers; others in the files | `numpy/` (all of the wheel's licence files, same layout) | https://numpy.org |
@@ -556,8 +556,8 @@ authorization of the copyright holder.
 
 ## Programs Fotothiki runs but does not ship
 
-These are not part of any artifact; they are started from the user's system if present. Nothing in this file
-covers them.
+These are not part of any artifact, except that the Windows installer carries restic and Unison (see the next
+section); they are started from the user's system if present. Nothing else in this file covers them.
 
 - restic (backup tool) and the Hetzner Storage Box it may write to
 - Unison (file synchronisation) and the SSH transport it uses
@@ -565,6 +565,19 @@ covers them.
 - secret-tool (libsecret) for storing a password in the desktop keyring
 - udisksctl (udisks2) and gio (GLib) for mounting and ejecting drives
 - the operating system's file manager, Trash and keyring services
+
+## Windows installer (from 2.4.0)
+
+`Fotothiki-<version>-windows-x64-setup.exe` is built by `packaging/windows/build.ps1` with PyInstaller from the
+Python packages pinned in `packaging/constraints.txt` (the same set as the macOS and Linux bundles, in their
+Windows builds). The native libraries inside those Windows wheels have **not** been listed one by one here
+yet. Next to `fotothiki.exe` it also carries two separate programs, unchanged, as their projects publish them;
+Fotothiki starts them as programs of their own. The installed folder holds `THIRD-PARTY.txt` naming both.
+
+| Program | Version | Licence | Copyright | Licence text | Source |
+|---|---|---|---|---|---|
+| restic (`restic.exe`) | 0.20.0 | BSD-2-Clause | Copyright (c) 2014, Alexander Neumann and the restic authors | https://github.com/restic/restic/blob/v0.20.0/LICENSE | https://github.com/restic/restic/tree/v0.20.0 |
+| Unison (`unison.exe`) | 2.54.0 | GPL-3.0-or-later | Copyright Benjamin C. Pierce and the Unison authors | `unison-LICENSE.txt` in the installed folder | https://github.com/bcpierce00/unison/tree/v2.54.0 |
 
 ## Android app (2.3.0)
 

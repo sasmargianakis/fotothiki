@@ -58,6 +58,7 @@ from ..core.thumbnails import ensure_thumbnail
 from ..editing import EditSession
 from ..state import AppState
 from .icons import icon
+from .widgets import REVEAL_TEXT
 
 _SLACK = 2
 PHOTO_ROLE = Qt.ItemDataRole.UserRole + 1
@@ -708,7 +709,7 @@ class PhotoGrid(QListView):
                 remove_tag = menu.addAction(f"Remove tag “{name}”")
                 remove_tag.setObjectName("remove_tag")
                 remove_tag.triggered.connect(lambda _checked=False, n=name: self.removeTagRequested.emit(n))
-        reveal = menu.addAction("Show in file manager")
+        reveal = menu.addAction(REVEAL_TEXT)
         reveal.setObjectName("reveal")
         reveal.triggered.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(photo.path.parent))))
         person = self._catalog.person

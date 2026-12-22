@@ -5,8 +5,10 @@ leaks into a message, and OpenSSH (in Docker) for the real thing."""
 import gc
 import io
 import os
+import sys
 import threading
 import time
+from pathlib import Path
 
 import paramiko
 import pytest
@@ -33,6 +35,22 @@ from fotothiki.core.storage.sftp import ASIDE_SUFFIX, PAUSES, STAGING_FOLDER, Ho
 USER = "anna-" + "marker-do-not-leak"
 KEY_DIR_MARKER = "keydir-" + "marker-do-not-leak"
 HOST = "127.0.0.1"
+
+
+def server_path(path):
+    """A folder as the server speaks of it: what Windows OpenSSH calls "/C:/dir"; on Linux and macOS, str(path)."""
+    text = path.as_posix() if sys.platform == "win32" else str(path)
+    return "/" + text if sys.platform == "win32" and not text.startswith("/") else text
+
+
+def folder_link(link, target):
+    """A link to a folder: a symlink; on Windows a junction (a symlink there needs a privilege most users lack)."""
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
 
 
 def put(store, path, data=b"data", **kwargs):
@@ -105,7 +123,7 @@ class Rig:
         kwargs.setdefault("connect_timeout", 5)
         kwargs.setdefault("read_timeout", 10)
         made = SftpStorage(
-            HOST, self.fake.port, USER, str(self.lib), kwargs.pop("key_file"), self.known_hosts, **kwargs
+            HOST, self.fake.port, USER, server_path(self.lib), kwargs.pop("key_file"), self.known_hosts, **kwargs
         )
         self.stores.append(made)
         return made
@@ -245,7 +263,7 @@ def test_no_host_user_key_or_library_text_is_in_any_error_or_repr(rig, keys):
     collect(lambda: down.stat("a"))
     collect(lambda: rig.storage().stat("a"))
     reprs = [repr(s) for s in rig.stores]
-    forbidden = [USER, KEY_DIR_MARKER, HOST, str(rig.fake.port), str(rig.lib), "paramiko", "known_hosts"]
+    forbidden = [USER, KEY_DIR_MARKER, HOST, str(rig.fake.port), str(rig.lib), server_path(rig.lib), "paramiko", "known_hosts"]
     forbidden += [keys["client"][0].get_base64()[:40], keys["host"].get_base64()[:40]]
     for error in caught:
         shown = texts(error)
@@ -278,7 +296,10 @@ def test_a_connection_that_stays_down_is_offline_after_the_pauses(rig):
     with pytest.raises(Offline) as caught:
         store.stat("a.jpg")
     assert caught.value.code == "offline"
-    assert rig.pauses_seen == [PAUSES[0], *PAUSES]  # the call is repeated once, then the connecting itself is
+    if sys.platform == "win32":  # Windows shows the dead connection before the call, so the call is not repeated
+        assert rig.pauses_seen in ([PAUSES[0], *PAUSES], list(PAUSES))
+    else:
+        assert rig.pauses_seen == [PAUSES[0], *PAUSES]  # the call is repeated once, then the connecting itself is
 
 
 def test_a_server_that_comes_back_is_used_again(rig):
@@ -568,7 +589,7 @@ def test_a_server_that_refuses_is_found_out(rig):
 def test_a_relative_folder_is_below_the_logins_home(rig, tmp_path):
     # the fake serves absolute paths, so "relative" is shown by a folder that is given with a trailing slash
     store = rig.storage()
-    other = SftpStorage(HOST, rig.fake.port, USER, str(rig.lib) + "/", rig.keys["client"][1], rig.known_hosts)
+    other = SftpStorage(HOST, rig.fake.port, USER, server_path(rig.lib) + "/", rig.keys["client"][1], rig.known_hosts)
     rig.stores.append(other)
     put(store, "a.bin", b"x")
     assert get(other, "a.bin") == b"x"
@@ -576,7 +597,7 @@ def test_a_relative_folder_is_below_the_logins_home(rig, tmp_path):
 
 def test_a_missing_library_folder_is_not_found_and_nothing_is_made_above_it(rig):
     store = SftpStorage(
-        HOST, rig.fake.port, USER, str(rig.root / "nothing-here"), rig.keys["client"][1], rig.known_hosts
+        HOST, rig.fake.port, USER, server_path(rig.root / "nothing-here"), rig.keys["client"][1], rig.known_hosts
     )
     rig.stores.append(store)
     with pytest.raises(NotFound):
@@ -585,14 +606,15 @@ def test_a_missing_library_folder_is_not_found_and_nothing_is_made_above_it(rig)
 
 
 def test_a_library_folder_that_is_a_link_to_the_real_one_works(rig):
-    (rig.root / "alias").symlink_to(rig.lib, target_is_directory=True)
-    store = SftpStorage(HOST, rig.fake.port, USER, str(rig.root / "alias"), rig.keys["client"][1], rig.known_hosts)
+    folder_link(rig.root / "alias", rig.lib)
+    store = SftpStorage(HOST, rig.fake.port, USER, server_path(rig.root / "alias"), rig.keys["client"][1], rig.known_hosts)
     rig.stores.append(store)
     put(store, "a/b.bin", b"x")
     assert names(store, "", recursive=True) == ["a", "a/b.bin"]
     assert (rig.lib / "a" / "b.bin").read_bytes() == b"x"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need a privilege on Windows, and a junction is not seen as a link")
 def test_links_on_the_server_are_never_followed_listed_or_read(rig):
     store = rig.storage()
     secret = rig.root / "secret.txt"
@@ -639,6 +661,7 @@ def test_links_on_the_server_are_never_followed_listed_or_read(rig):
     assert not os.path.islink(rig.lib / "link-file") and (rig.lib / "link-file").read_bytes() == b"new"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need a privilege on Windows, and a junction is not seen as a link")
 def test_a_folder_that_holds_a_link_is_never_removed(rig):
     store = rig.storage()
     store.make_folder("d")
@@ -915,6 +938,11 @@ def test_openssh_a_dropped_connection_is_noticed_and_replaced(sftp_server):
         store.close()
 
 
+def _local(path):
+    """A server path ("/C:/dir" on Windows) as this computer's own."""
+    return path[1:] if sys.platform == "win32" and path[:1] == "/" and path[2:3] == ":" else path
+
+
 def _case_blind(folder) -> bool:
     probe = folder / "CaseProbe"
     probe.write_bytes(b"")
@@ -933,14 +961,14 @@ def test_parent_spelling_on_a_case_blind_channel(tmp_path, monkeypatch):
     class LocalChannel:
         gen = 1
         has_posix_rename = True
-        normalize = staticmethod(os.path.realpath)
-        lstat = staticmethod(os.lstat)
-        posix_rename = staticmethod(os.rename)
+        normalize = staticmethod(lambda p: server_path(Path(os.path.realpath(_local(p)))))
+        lstat = staticmethod(lambda p: os.lstat(_local(p)))
+        posix_rename = staticmethod(lambda a, b: os.rename(_local(a), _local(b)))
 
         def scan(self, path):
-            return [(os.fsencode(name), None) for name in os.listdir(path)]
+            return [(os.fsencode(name), None) for name in os.listdir(_local(path))]
 
-    storage = SftpStorage("fake", 22, "test", str(tmp_path), tmp_path / "key", tmp_path / "hosts")
+    storage = SftpStorage("fake", 22, "test", server_path(tmp_path), tmp_path / "key", tmp_path / "hosts")
     monkeypatch.setattr(storage, "_run", lambda work, **kw: work(LocalChannel()))
     storage.move("Trips/Day/A.jpg", "trips/Day/A.jpg")
     assert storage.respell_folder("Trips/Day", "trips/Day")

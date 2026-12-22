@@ -108,15 +108,41 @@ private val rawTypes = setOf("dng","arw","cr2","cr3","nef","raf","orf","rw2","pe
 private val videoTypes = setOf("mp4","mov","m4v","webm","3gp","mkv")
 
 internal data class UploadReport(val verified: Int, val duplicates: Int, val failed: Int,
-                                 val excluded: Int, val remaining: Int, val paused: String) {
+                                 val excluded: Int, val remaining: Int, val paused: String, val errors: List<String>) {
     val idle get() = verified == 0 && failed == 0 && remaining == 0 && paused.isEmpty()
     val summary get() = listOf(paused, "$verified verified · $duplicates duplicates · $failed failed",
-        "$excluded excluded · $remaining remaining").filter(String::isNotEmpty).joinToString("\n")
+        "$excluded excluded · $remaining remaining").plus(errors).filter(String::isNotEmpty).joinToString("\n")
+}
+
+/** Where a manual upload is: files before [index] are done, [name] is the file in hand and [step] what
+ *  is happening to it ("preparing", "sending" or "checking"), [done] of [size] bytes, [speed] in bytes a second. */
+internal data class UploadView(val index: Int, val total: Int, val verified: Int = 0, val duplicates: Int = 0,
+                               val failed: Int = 0, val secondsLeft: Long? = null, val name: String = "",
+                               val step: String = "", val done: Long = 0, val size: Long = 0,
+                               val speed: Double? = null)
+
+/** Python calls [step] from the upload thread, about once per MiB. The speed is the average of the step. */
+internal class UploadSteps(private val changed: (String, Long, Long, Double?) -> Unit) {
+    private var current = ""
+    private var base = 0L
+    private var start = 0L
+
+    fun step(name: String, done: Long, total: Long) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (name != current) {
+            current = name
+            base = done
+            start = now
+        }
+        val time = now - start
+        changed(name, done, total, if (time >= 300 && done > base) (done - base) * 1000.0 / time else null)
+    }
 }
 
 /** Never write to a content URI. Keep only one staged original, separate from the viewer cache. */
 internal fun Context.uploadCamera(batch: PyObject, options: CameraOptions, picked: List<Uri>?,
-                                  stop: () -> Boolean, progress: (String) -> Unit): UploadReport {
+                                  stop: () -> Boolean, show: ((UploadView) -> Unit)? = null,
+                                  progress: (String) -> Unit): UploadReport {
     val items = if (picked == null) scanCamera(options) else emptyList()
     val total = picked?.size ?: items.size
     var verified = 0
@@ -127,14 +153,67 @@ internal fun Context.uploadCamera(batch: PyObject, options: CameraOptions, picke
     val scratch = File(cacheDir, "camera-staging")
     scratch.mkdirs()
     scratch.listFiles()?.forEach { it.delete() }
+    val errors = mutableListOf<String>()
+    fun leftOut(name: String): Boolean {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return (!options.raw && ext in rawTypes) || (!options.videos && ext in videoTypes)
+    }
+    var view = UploadView(0, total)
+    fun update(next: UploadView) {
+        view = next
+        show?.invoke(next)
+    }
+    val steps = show?.let {
+        UploadSteps { step, done, size, speed -> update(view.copy(step = step, done = done, size = size, speed = speed)) }
+    }
+    // For the time left: bytes still to send from each file on, and how long the uploaded ones took.
+    val toSend = if (show == null || picked != null) null else LongArray(total + 1).also {
+        for (i in total - 1 downTo 0) {
+            val item = items[i]
+            val skipped = leftOut(item.name) || (item.key.isNotEmpty() &&
+                runCatching { batch.callAttr("known", item.key)!!.toBoolean() }.getOrDefault(false))
+            it[i] = it[i+1] + if (skipped) 0L else item.bytes
+        }
+    }
+    var timed = 0
+    var timedBytes = 0L
+    var timedMillis = 0L
+    fun secondsLeft(from: Int): Long? {
+        if (timed < 3 || timedBytes <= 0) return null
+        // Picked files have no size until they are opened: take them as the average so far.
+        val bytes = toSend?.get(from) ?: (total - from) * (timedBytes / timed)
+        return (bytes.toDouble() * timedMillis / timedBytes / 1000).toLong()
+    }
+    fun ready(): Boolean {
+        val deadline = android.os.SystemClock.elapsedRealtime() + 120_000
+        var waiting = false
+        while (!stop()) {
+            val reason = options.blocked(this) ?: return true
+            if (reason == "Waiting for charging." || android.os.SystemClock.elapsedRealtime() >= deadline) {
+                paused = reason
+                return false
+            }
+            if (!waiting) {
+                progress("${reason.removeSuffix(".")} · Retrying for up to 2 minutes")
+                batch.callAttr("disconnect")
+                waiting = true
+            }
+            Thread.sleep(1000)
+        }
+        paused = "Stopped."
+        return false
+    }
     for (i in 0 until total) {
-        if (stop()) { paused = "Stopped."; break }
-        val blocked = options.blocked(this)
-        if (blocked != null) { paused = blocked; break }
+        if (!ready()) break
+        update(view.copy(index = i, verified = verified, duplicates = duplicates, failed = failed,
+            secondsLeft = secondsLeft(i)))
+        var label = "File ${i+1}"
+        var reason = "Couldn’t read the original."
         try {
             val item = if (picked == null) items[i] else pickedItem(picked[i])
+            label = item.name.replace(Regex("[\\p{Cntrl}]"), " ").take(120)
             val ext = item.name.substringAfterLast('.', "").lowercase()
-            if ((!options.raw && ext in rawTypes) || (!options.videos && ext in videoTypes)) {
+            if (leftOut(item.name)) {
                 excluded++
                 continue
             }
@@ -142,7 +221,6 @@ internal fun Context.uploadCamera(batch: PyObject, options: CameraOptions, picke
                 duplicates++
                 continue
             }
-            progress("Uploading ${i+1} of $total · $verified verified")
             require(ext.matches(Regex("[a-z0-9]{2,5}")))
             val local = File(scratch, "original.$ext")
             try {
@@ -154,14 +232,49 @@ internal fun Context.uploadCamera(batch: PyObject, options: CameraOptions, picke
                 check(local.length() > 0 && (item.bytes <= 0 || local.length() == item.bytes))
                 val date = item.captured(local)
                 if (date < options.since) { excluded++; continue }
-                if (stop() || options.blocked(this) != null) { paused = "Paused."; break }
-                val result = batch.callAttr("upload", local.path, item.name, date / 1000.0, item.key)
-                if (result.toString() == "verified") verified++ else duplicates++
+                if (!ready()) break
+                val length = local.length()
+                var spent = 0L
+                fun attempt(): String {
+                    update(view.copy(name = label, step = "preparing", done = 0, size = length, speed = null))
+                    val start = android.os.SystemClock.elapsedRealtime()
+                    val answer = batch.callAttr("attempt", local.path, item.name, date / 1000.0, item.key, steps).toString()
+                    spent += android.os.SystemClock.elapsedRealtime() - start
+                    return answer
+                }
+                reason = "Couldn’t upload to storage."
+                var result = attempt()
+                if (result == "storage" || result == "timeout") {
+                    Thread.sleep(1000)
+                    if (!ready()) break
+                    result = attempt()
+                }
+                when (result) {
+                    "verified" -> {
+                        verified++
+                        timed++
+                        timedBytes += length
+                        timedMillis += spent
+                    }
+                    "duplicate" -> duplicates++
+                    else -> {
+                        failed++
+                        val failure = when (result) {
+                            "mismatch" -> "Couldn’t verify the stored copy."
+                            "timeout" -> "Storage timed out."
+                            "denied" -> "Access denied."
+                            "invalid" -> "Check file name, destination or library setup."
+                            else -> reason
+                        }
+                        errors += "$label — $failure"
+                    }
+                }
             } finally { local.delete() }
         } catch (_: Exception) {
             failed++
+            errors += "$label — $reason"
         }
     }
     val remaining = total - verified - duplicates - failed - excluded
-    return UploadReport(verified, duplicates, failed, excluded, remaining, paused)
+    return UploadReport(verified, duplicates, failed, excluded, remaining, paused, errors)
 }

@@ -3,7 +3,7 @@ import io
 import json
 import sqlite3
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from fotothiki.core import sidecar, tagnames
 from fotothiki.core.legacy import SIDECAR_DIR
@@ -155,7 +155,7 @@ class Tags:
         path, base = photo.path, photo.settings_hash
         digest = records.content_hash(payload)
         # Derive the only allowed target from a verified catalogue photo.
-        target = str(Path(path).parent / SIDECAR_DIR / (Path(path).name + ".json"))
+        target = str(PurePosixPath(path).parent / SIDECAR_DIR / (PurePosixPath(path).name + ".json"))
         entry = store.stat(target)
         if entry and (entry.is_dir or entry.stamp is None or entry.size > records.MAX_INLINE):
             return None

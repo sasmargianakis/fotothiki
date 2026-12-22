@@ -1,12 +1,16 @@
 """Where the backup repository password and the storage logins are kept. No Qt in this module.
 
-The macOS Keychain or the Linux Secret Service when available, else a private JSON file in the settings
-folder. The secret never goes on a command line: it travels on stdin. On a phone the app hands its own store
+The macOS Keychain or the Linux Secret Service when available, on Windows a file in the settings folder whose
+values are protected with DPAPI (readable only by the same Windows user), else a private JSON file in the
+settings folder. The secret never goes on a command line: it travels on stdin. On a phone the app hands its own store
 to ``use_store`` (the Android Keystore); then that store is the only one, with no fallback to a file.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
+import functools
 import json
 import os
 import shutil
@@ -20,11 +24,15 @@ from pathlib import Path
 from . import legacy
 from .paths import config_dir
 from .proc import system_env
+from . import fsutil
 
 SERVICE = legacy.SERVICE
 OLD_SERVICE = legacy.OLD_SERVICE  # where an earlier version of the app kept its secrets
 _SECURITY = "/usr/bin/security"
 _TIMEOUT = 20
+
+_DPAPI_FILE = "secrets.dpapi"  # Windows: {name: base64 of the DPAPI blob}, in the settings folder
+_DPAPI_ENTROPY = b"Fotothiki storage login"  # a program that only calls DPAPI as this user does not read it by chance
 
 # Set once a system store failed (no D-Bus session, locked...), so later calls go straight to the file.
 _force_file = False
@@ -56,11 +64,13 @@ def _secrets_file() -> Path:
 
 
 def backend() -> str:
-    """``"platform"``, ``"keychain"``, ``"secret-service"`` or ``"file"``."""
+    """``"platform"``, ``"keychain"``, ``"secret-service"``, ``"dpapi"`` or ``"file"``."""
     if _store is not None:
         return "platform"
     if os.environ.get("FOTOTHIKI_SECRETS_FILE") or _force_file:
         return "file"
+    if sys.platform == "win32":
+        return "dpapi"
     if sys.platform == "darwin" and os.path.exists(_SECURITY):
         return "keychain"
     if sys.platform.startswith("linux") and shutil.which("secret-tool"):
@@ -74,37 +84,123 @@ def backend_label() -> str:
     return {
         "keychain": "the macOS Keychain",
         "secret-service": "the system keyring",
+        "dpapi": "Windows' protection for your account",
     }.get(backend(), "a private file in the settings folder")
 
 
 # ---------------------------------------------------------------------------
 # File backend
 # ---------------------------------------------------------------------------
-def _file_read() -> dict[str, str]:
+def _file_read(path: Path | None = None) -> dict[str, str]:
     try:
-        data = json.loads(_secrets_file().read_text(encoding="utf-8"))
+        data = json.loads((path or _secrets_file()).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)} if isinstance(data, dict) else {}
 
 
-def _file_write(data: dict[str, str]) -> None:
-    path = _secrets_file()
+def _file_write(data: dict[str, str], path: Path | None = None) -> None:
+    path = path or _secrets_file()
     if not path.parent.exists():
         path.parent.mkdir(parents=True, mode=0o700)  # a folder we make is private from the start
     # mkstemp creates the file 0600, so the secret is never readable by others, even briefly.
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".secrets-")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             json.dump(data, fh)
         os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
+        fsutil.replace(tmp, path)
     except BaseException:
         try:
-            os.unlink(tmp)
+            fsutil.remove_file(tmp)
         except OSError:
             pass
         raise
+
+
+# ---------------------------------------------------------------------------
+# Windows: DPAPI (CryptProtectData for the current user), values in a file of the settings folder
+# ---------------------------------------------------------------------------
+def _dpapi_file() -> Path:
+    return config_dir() / _DPAPI_FILE
+
+
+@functools.lru_cache(maxsize=1)
+def _blob_type():
+    """The ``DATA_BLOB`` structure of the Windows API (made once: ctypes wants one class for every use)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Blob(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    return Blob
+
+
+def _blob_in(data: bytes):
+    import ctypes
+
+    Blob = _blob_type()
+    buffer = ctypes.create_string_buffer(data, len(data))
+    return Blob(len(data), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_char))), buffer, Blob
+
+
+def _dpapi_call(data: bytes, protect: bool) -> bytes:
+    """``CryptProtectData`` or ``CryptUnprotectData`` on ``data``, for the current user only. ``OSError`` when
+    Windows refuses (a blob of another user or computer, or damaged)."""
+    import ctypes
+    from ctypes import wintypes
+
+    crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    source, keep_source, Blob = _blob_in(data)
+    entropy, keep_entropy, _ = _blob_in(_DPAPI_ENTROPY)
+    out = Blob()
+    pblob = ctypes.POINTER(Blob)
+    kernel32.LocalFree.argtypes = (ctypes.c_void_p,)
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    if protect:
+        function = crypt32.CryptProtectData
+        function.argtypes = (pblob, wintypes.LPCWSTR, pblob, ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, pblob)
+        args = (ctypes.byref(source), "Fotothiki", ctypes.byref(entropy), None, None, 0x1, ctypes.byref(out))
+    else:
+        function = crypt32.CryptUnprotectData
+        function.argtypes = (pblob, ctypes.c_void_p, pblob, ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, pblob)
+        args = (ctypes.byref(source), None, ctypes.byref(entropy), None, None, 0x1, ctypes.byref(out))  # 0x1: no UI
+    function.restype = wintypes.BOOL
+    if not function(*args):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        return ctypes.string_at(out.pbData, out.cbData)
+    finally:
+        kernel32.LocalFree(ctypes.cast(out.pbData, ctypes.c_void_p))
+        del keep_source, keep_entropy
+
+
+def _dpapi_get(name: str) -> str | None:
+    """The saved value, or None: not saved, or saved by another user or on another computer (then the app asks
+    for the login again)."""
+    stored = _file_read(_dpapi_file()).get(name)
+    if stored is None:
+        return None
+    try:
+        return _dpapi_call(base64.b64decode(stored, validate=True), False).decode("utf-8")
+    except (OSError, ValueError, binascii.Error):
+        return None
+
+
+def _dpapi_set(name: str, value: str) -> None:
+    blob = _dpapi_call(value.encode("utf-8"), True)
+    data = _file_read(_dpapi_file())
+    data[name] = base64.b64encode(blob).decode("ascii")
+    _file_write(data, _dpapi_file())
+
+
+def _dpapi_delete(name: str) -> None:
+    data = _file_read(_dpapi_file())
+    if name in data:
+        del data[name]
+        _file_write(data, _dpapi_file())
 
 
 # ---------------------------------------------------------------------------
@@ -243,6 +339,9 @@ def get_secret(name: str) -> str | None:
     if _store is not None:
         return _store.get(name)
     kind = backend()
+    if kind == "dpapi":
+        value = _dpapi_get(name)  # (a file that cannot be unprotected is "nothing saved")
+        return value if value is not None else _file_read().get(name)  # a secret saved before a fallback
     if kind != "file":
         try:
             value = _keychain_get(name) if kind == "keychain" else _ss_get(name)
@@ -263,7 +362,10 @@ def set_secret(name: str, value: str) -> None:
         _store.put(name, value)
         return
     kind = backend()
-    if kind != "file":
+    if kind == "dpapi":
+        _dpapi_set(name, value)  # (no fallback to plain text here: a failure raises OSError, nothing is saved)
+        return
+    elif kind != "file":
         try:
             if kind == "keychain":
                 _keychain_set(name, value)
@@ -282,7 +384,9 @@ def delete_secret(name: str) -> None:
         _store.delete(name)
         return
     kind = backend()
-    if kind != "file":
+    if kind == "dpapi":
+        _dpapi_delete(name)  # (never switches the process to the plain file)
+    elif kind != "file":
         try:
             if kind == "keychain":
                 _keychain_delete(name)

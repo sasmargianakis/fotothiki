@@ -1,3 +1,4 @@
+import sys
 import threading
 from datetime import date
 from pathlib import Path
@@ -229,7 +230,11 @@ def test_import_copies_into_day_folders_and_ends_on_the_done_page(qapp, env):
     assert sorted(p.name for p in card.rglob("*") if p.is_file()) == before  # the card is as it was
     assert tmp / "Photos" in state.roots  # the base folder was mapped so the result is visible
     assert state.folder is None or state.folder != base  # open-when-done was off here
-    assert dialog.eject_button.isVisibleTo(dialog) and dialog.show_button.isVisibleTo(dialog)
+    if sys.platform == "win32":  # no eject button there: the page says how to take the card out
+        assert not dialog.eject_button.isVisibleTo(dialog) and dialog.show_button.isVisibleTo(dialog)
+        assert importer.EJECT_HINT_WINDOWS in dialog.done_label.text()
+    else:
+        assert dialog.eject_button.isVisibleTo(dialog) and dialog.show_button.isVisibleTo(dialog)
     wait_until(qapp, lambda: state.cards.cards and not state.cards.cards[0].files)  # nothing new is left on it
 
 

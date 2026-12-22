@@ -1,4 +1,5 @@
 import os
+import sys
 import threading
 from pathlib import Path
 
@@ -206,7 +207,8 @@ def test_refuses_to_overwrite_source(tmp_path):
     with pytest.raises(ValueError):
         export_photo(src, EditSettings(), [ExportTarget(src, original_preset(), alt)], "jpeg", 90, FIT_CROP)
     link = tmp_path / "link.jpg"
-    os.symlink(src, link)
+    # (on Windows a symlink needs a privilege, so another name of the file is a hard link there)
+    (os.link if sys.platform == "win32" else os.symlink)(src, link)
     with pytest.raises(ValueError):
         export_photo(src, EditSettings(), [ExportTarget(src, original_preset(), link)], "jpeg", 90, FIT_CROP)
     assert src.read_bytes() == before

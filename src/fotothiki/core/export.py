@@ -35,6 +35,7 @@ from .decode import load_source
 from .develop import EditSettings, render_full
 from .move import publish_new
 from .presets import Preset
+from . import fsutil
 
 FORMATS = {"jpeg": ".jpg", "webp": ".webp"}
 FIT_CROP = "crop"
@@ -251,7 +252,7 @@ def _save_atomic(img: Image.Image, path: Path, fmt: str, quality: int, keywords:
             final = path if n == 1 else path.with_name(f"{path.stem}-{n}{path.suffix}")
             if os.path.lexists(final):
                 if source is not None and is_export_of(final, source):
-                    os.replace(tmp, final)  # this photo's own earlier export: the one thing a new export replaces
+                    fsutil.replace(tmp, final)  # this photo's own earlier export: the one thing a new export replaces
                     return final
             else:
                 try:
@@ -261,7 +262,10 @@ def _save_atomic(img: Image.Image, path: Path, fmt: str, quality: int, keywords:
                     pass
             n += 1
     except BaseException:
-        Path(tmp).unlink(missing_ok=True)
+        try:
+            fsutil.remove_file(tmp)
+        except FileNotFoundError:
+            pass
         raise
 
 

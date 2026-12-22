@@ -125,3 +125,30 @@ def test_cull_before_upload_and_clear_camera_afterwards(camera, tmp_path):
     pc.sync()
     actual = pc.files()
     assert {name: actual["Mobile/17-12-2026/" + name] for name in kept} == kept
+
+
+def test_batch_recovers_after_lost_publication(camera, monkeypatch):
+    from fotothiki.core import secrets
+
+    mod, s, pc, store, local = camera
+    monkeypatch.setattr(secrets, "get_secret", lambda key: "{}")
+    batch = object.__new__(mod.CameraBatch)
+    batch.tags, batch.catalogue = s.tags, s.catalogue
+    batch.store = batch.reader = batch.batch = None
+    write = store.write
+
+    def interrupt(path, *args, **kwargs):
+        result = write(path, *args, **kwargs)
+        if path.startswith(mod.layout.LOG + "/"):
+            raise OSError("sensitive connection details")
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "write", interrupt)
+        assert batch.attempt(local, "a.jpg", DATE, "") == "storage"
+    assert batch.store is batch.reader is batch.batch is None
+    assert batch.attempt(local, "a.jpg", DATE, "") == "duplicate"
+    local.write_bytes(local.read_bytes() + b"second")
+    assert batch.attempt(local, "b.jpg", DATE, "") == "verified"
+    pc.sync()
+    assert pc.files()[TARGET.replace("a.jpg", "b.jpg")] == local.read_bytes()

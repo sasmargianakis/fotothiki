@@ -162,6 +162,9 @@ def start_blocker(connected: bool, restic_problem: str, folders: list[FolderEntr
 
 def install_hint(platform: str | None = None) -> str:
     platform = platform or sys.platform
+    if platform == "win32":
+        return ("restic.exe belongs next to Fotothiki.exe. Get it from github.com/restic/restic/releases "
+                "(restic 0.17 or newer), or run: winget install restic.restic")
     if platform == "darwin":
         return "To install it: brew install restic"
     return "To install it: sudo apt install restic, or put the official restic binary in ~/.local/bin if the packaged one is too old."

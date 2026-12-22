@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPen
 from PySide6.QtWidgets import (
@@ -16,6 +18,8 @@ from PySide6.QtWidgets import (
 
 from .. import theme
 from .icons import icon
+
+REVEAL_TEXT = "Show in Explorer" if sys.platform == "win32" else "Show in file manager"
 
 
 def transparent(widget: QWidget) -> QWidget:

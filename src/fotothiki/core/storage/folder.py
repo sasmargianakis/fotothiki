@@ -23,7 +23,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import BinaryIO
 
-from .. import noreplace
+from .. import fsutil, noreplace
 from .base import (
     AREA,
     CHUNK,
@@ -45,6 +45,24 @@ from .base import (
 PART_SUFFIX = ".fotothiki-part"  # an unfinished file; never listed, never a real name
 
 _NO_FOLLOW = getattr(os, "O_NOFOLLOW", 0)
+
+
+def _open_read(path: Path) -> int:
+    """Open ``path`` for reading bytes, refusing a link with ELOOP (O_NOFOLLOW does not exist on Windows)."""
+    flags = os.O_RDONLY | fsutil.O_BINARY | _NO_FOLLOW
+    if not fsutil.WINDOWS:
+        return os.open(path, flags)
+    if fsutil.is_link(path):
+        raise OSError(errno.ELOOP, "A link is not followed.", str(path))
+    descriptor = os.open(path, flags)
+    try:
+        opened, listed = os.fstat(descriptor), os.lstat(path)
+        if (opened.st_ino, opened.st_dev) != (listed.st_ino, listed.st_dev):
+            raise OSError(errno.ELOOP, "The file changed while it was opened.", str(path))
+    except BaseException:
+        os.close(descriptor)
+        raise
+    return descriptor
 
 
 def _where(path: str) -> str:
@@ -81,14 +99,26 @@ def _stamp(st: os.stat_result) -> Stamp:
 def _discard(path: Path | None) -> None:
     if path is not None:
         with contextlib.suppress(OSError):
-            os.unlink(path)
+            fsutil.remove_file(path)
 
 
 def _lstat(path: Path) -> os.stat_result | None:
     try:
-        return os.lstat(path)
+        st = os.lstat(path)
     except (FileNotFoundError, NotADirectoryError):
         return None
+    if fsutil.WINDOWS and fsutil.is_link(path):
+        return None  # a junction looks like a folder to lstat; like a symbolic link, it is not there for us
+    return st
+
+
+def _real(path) -> str:
+    """``os.path.realpath``; on Windows its answer for a folder that is being made at that moment may come with the
+    ``\\\\?\\`` prefix, which would make a path inside the storage look as if it led out of it."""
+    real = os.path.realpath(path)
+    if fsutil.WINDOWS and real.startswith("\\\\?\\") and real[4:7] != "UNC":
+        return real[4:]
+    return real
 
 
 def _links_work(root: Path) -> bool:
@@ -114,7 +144,7 @@ class FolderStorage(Storage):
     def __init__(self, root: Path):
         if not os.path.isdir(root):
             raise NotFound("The storage folder is not there.")
-        real = os.path.realpath(root)
+        real = _real(root)
         self._root = Path(real)
         self._prefix = real.rstrip(os.sep) + os.sep
         links = _links_work(self._root)
@@ -135,7 +165,7 @@ class FolderStorage(Storage):
         if clean == "":
             return clean, self._root
         target = self._root.joinpath(*clean.split("/"))
-        parent = os.path.realpath(target.parent)
+        parent = _real(target.parent)
         if parent != self._root.as_posix() and not (parent + os.sep).startswith(self._prefix):
             raise BadPath(f"{_where(clean)} leads out of the storage folder.")
         return clean, target
@@ -187,7 +217,7 @@ class FolderStorage(Storage):
         return self._walk(clean, target, recursive)
 
     def _walk(self, clean: str, target: Path, recursive: bool) -> Iterator[Entry]:
-        if os.path.islink(target):
+        if fsutil.islink_quiet(target):
             return
         stack = [(clean, target)]
         while stack:
@@ -200,6 +230,8 @@ class FolderStorage(Storage):
                 raise _problem(exc, rel) from None
             with scan:
                 for item in scan:
+                    if fsutil.WINDOWS and fsutil.is_link_entry(item):
+                        continue
                     try:
                         st = item.stat(follow_symlinks=False)
                     except FileNotFoundError:
@@ -223,7 +255,7 @@ class FolderStorage(Storage):
     def _pieces(self, clean: str, target: Path, start: int, end: int | None) -> Iterator[bytes]:
         with _mapped(clean):
             try:
-                descriptor = os.open(target, os.O_RDONLY | _NO_FOLLOW)
+                descriptor = _open_read(target)
             except OSError as exc:
                 if exc.errno == errno.ELOOP:
                     raise NotFound(f"{_where(clean)} is not on the storage.") from None
@@ -315,7 +347,7 @@ class FolderStorage(Storage):
             return
         if stamp is not None and self._stamp_of(target) != stamp:
             raise ChangedMeanwhile(f"{_where(clean)} is not the version that was expected.")
-        os.replace(tmp, target)
+        fsutil.replace(tmp, target)
 
     def _place_new(self, src: Path, dst: Path, clean: str, linked: bool, *, src_is_temp: bool = True) -> None:
         """Give ``src`` the name ``dst``, which must be free; ``src`` is gone afterwards.
@@ -335,13 +367,13 @@ class FolderStorage(Storage):
             else:
                 if src_is_temp:
                     with contextlib.suppress(OSError):
-                        os.unlink(src)
+                        fsutil.remove_file(src)
                 else:
-                    os.unlink(src)
+                    fsutil.remove_file(src)
                 return
         if os.path.lexists(dst):
             raise AlreadyThere(f"{_where(clean)} is already on the storage.")
-        os.rename(src, dst)
+        fsutil.rename(src, dst)
 
     def move(self, src: str, dst: str, *, overwrite: bool = False) -> None:
         source, from_path = self._file_target(src)
@@ -369,10 +401,10 @@ class FolderStorage(Storage):
                     if from_path.name not in names and to_path.name in names:
                         return  # retry after the rename, before its record was written
                     if from_path.name in names and to_path.name not in names:
-                        os.rename(from_path, to_path)
+                        fsutil.rename(from_path, to_path)
                         return
             if overwrite:
-                os.replace(from_path, to_path)
+                fsutil.replace(from_path, to_path)
             else:
                 self._place_new(
                     from_path, to_path, target, self.abilities.refuses_existing_move, src_is_temp=False
@@ -418,7 +450,7 @@ class FolderStorage(Storage):
             if stat_module.S_ISDIR(st.st_mode):
                 raise StorageError(f"{_where(clean)} is a folder, not a file.")
             try:
-                os.unlink(target)
+                fsutil.remove_file(target)
             except FileNotFoundError:
                 return False
             return True
@@ -442,8 +474,10 @@ class FolderStorage(Storage):
         clean, target = self._resolve(path)
         if clean == "":
             return False
+        if fsutil.WINDOWS and fsutil.is_link(target):
+            return True  # a junction would be removed by rmdir; like a symbolic link it is not a folder for the storage
         try:
-            os.rmdir(target)
+            fsutil.remove_dir(target)
         except (FileNotFoundError, NotADirectoryError):
             return True  # never there, or not a folder as far as the storage is concerned
         except OSError as exc:
@@ -454,7 +488,7 @@ class FolderStorage(Storage):
 
     def abort_unfinished(self, folder: str = "") -> int:
         clean, target = self._resolve(folder)
-        if os.path.islink(target):
+        if fsutil.islink_quiet(target):
             return 0
         removed = 0
         stack = [(clean, target)]
@@ -468,11 +502,13 @@ class FolderStorage(Storage):
                 raise _problem(exc, rel) from None
             with scan:
                 for item in scan:
+                    if fsutil.WINDOWS and fsutil.is_link_entry(item):
+                        continue
                     try:
                         if item.is_dir(follow_symlinks=False):
                             stack.append((f"{rel}/{item.name}" if rel else item.name, Path(item.path)))
                         elif item.name.endswith(PART_SUFFIX) and item.is_file(follow_symlinks=False):
-                            os.unlink(item.path)
+                            fsutil.remove_file(item.path)
                             removed += 1
                     except FileNotFoundError:
                         continue

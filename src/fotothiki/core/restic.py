@@ -27,7 +27,7 @@ from pathlib import Path
 
 from . import legacy
 from .paths import cache_dir
-from .proc import system_env
+from .proc import hidden_window, system_env
 
 MIN_VERSION = (0, 17, 0)
 # restic's default. Larger packs were tried (64) and dropped: on a slow home uplink the progress stood
@@ -38,7 +38,8 @@ BASE_TAG = "fotothiki"
 LEGACY_TAG = legacy.OLD_TAG  # snapshots made before the rename carry this one
 TAGS = (BASE_TAG, LEGACY_TAG)  # every place that lists snapshots accepts both
 RUN_TAG_PREFIX = "run-"
-_CANCEL_GRACE = 15.0  # seconds between SIGINT and kill
+_CANCEL_GRACE = 15.0  # seconds between SIGINT (CTRL_BREAK on Windows) and kill
+_WINDOWS = sys.platform == "win32"
 
 _EXIT_NO_REPO = 10
 _EXIT_LOCKED = 11
@@ -69,15 +70,49 @@ def _usable(path: Path) -> bool:
     return path.is_file() and os.access(path, os.X_OK)
 
 
+def _windows_places() -> list[Path]:
+    """Where ``restic.exe`` can be on Windows besides PATH: next to the app first (the installer puts it
+    there; a PyInstaller build also keeps data files in ``_internal``), then the usual install folders."""
+    places = [Path(sys.executable).parent]
+    bundle = getattr(sys, "_MEIPASS", None)
+    if bundle:
+        places.append(Path(bundle))
+    places += [p / "restic" for p in places]
+    env = os.environ
+    local, profile = env.get("LOCALAPPDATA"), env.get("USERPROFILE")
+    if local:
+        places.append(Path(local) / "Microsoft" / "WinGet" / "Links")
+        packages = Path(local) / "Microsoft" / "WinGet" / "Packages"
+        try:
+            places += sorted(packages.glob("restic.restic_*"), reverse=True)
+        except OSError:
+            pass
+        places.append(Path(local) / "Programs" / "restic")
+    if profile:
+        places.append(Path(profile) / "scoop" / "shims")
+    for name in ("ProgramFiles", "ProgramFiles(x86)"):
+        if env.get(name):
+            places.append(Path(env[name]) / "restic")
+    if env.get("ProgramData"):
+        places.append(Path(env["ProgramData"]) / "chocolatey" / "bin")
+    return places
+
+
 def find_restic() -> Path | None:
     """``$FOTOTHIKI_RESTIC``, then PATH, then the usual install folders (a macOS app started from Finder
-    has no Homebrew on its PATH)."""
+    has no Homebrew on its PATH; on Windows the copy next to the app comes before them)."""
     override = os.environ.get("FOTOTHIKI_RESTIC")
     if override and _usable(Path(override)):
         return Path(override)
     found = shutil.which("restic")
     if found:
         return Path(found)
+    if _WINDOWS:
+        for folder in _windows_places():
+            candidate = folder / "restic.exe"
+            if _usable(candidate):
+                return candidate
+        return None
     for folder in ("/opt/homebrew/bin", "/usr/local/bin", str(Path.home() / ".local" / "bin"), "/usr/bin"):
         candidate = Path(folder) / "restic"
         if _usable(candidate):
@@ -100,7 +135,7 @@ def restic_version(binary: Path) -> tuple[int, int, int]:
     try:
         proc = subprocess.run(
             [str(binary), "version"], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
-            env=system_env(),
+            env=system_env(), **hidden_window(),
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise ResticError("not_installed", "restic could not be started.") from exc
@@ -118,7 +153,11 @@ class Repo:
     host_name: str = ""  # value for `backup --host`; default: the machine's short hostname
 
     def sftp_args(self) -> str:
-        """restic splits this string like a shell, and our key path can contain a space."""
+        """restic splits this string like a shell, and our key path can contain a space. On Windows the
+        paths are written with forward slashes: OpenSSH reads them the same, and a backslash would be taken
+        for an escape by ssh inside its own quotes."""
+        if _WINDOWS:
+            return shlex.join(o.replace("\\", "/") for o in self.ssh_options)
         return shlex.join(self.ssh_options)
 
 
@@ -136,6 +175,8 @@ def keep_awake_command(pid: int, why: str = "A backup is running") -> list[str] 
     system shows in its list of sleep blockers). None when the system has no such tool: the run then
     simply depends on the computer's own sleep settings.
     """
+    if sys.platform == "win32":
+        return None  # no helper program: ``start_keep_awake`` asks Windows itself
     if sys.platform == "darwin":
         tool = shutil.which("caffeinate") or "/usr/bin/caffeinate"
         return [tool, "-i", "-w", str(pid)] if Path(tool).exists() else None
@@ -146,8 +187,74 @@ def keep_awake_command(pid: int, why: str = "A backup is running") -> list[str] 
     return None
 
 
-def start_keep_awake(pid: int, why: str = "A backup is running") -> subprocess.Popen | None:
+_ES_CONTINUOUS = 0x80000000
+_ES_SYSTEM_REQUIRED = 0x00000001
+
+
+class _WindowsAwake:
+    """Stands in for the helper process on Windows (``poll``/``terminate``/``wait``/``kill`` like a Popen).
+
+    ``SetThreadExecutionState`` holds for the thread that calls it, so one thread of our own makes the call,
+    lives for the whole run and clears it again at the end (also when the run's process is gone or the
+    caller forgot to stop it: the thread watches the process)."""
+
+    def __init__(self, pid: int):
+        self._pid = pid
+        self._stop = threading.Event()
+        self._ready = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="keep-awake", daemon=True)
+        self._thread.start()
+        self._ready.wait(2)
+
+    def _alive(self) -> bool:
+        import ctypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.restype = ctypes.c_void_p
+        kernel.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+        handle = kernel.OpenProcess(0x00100000, False, self._pid)  # SYNCHRONIZE
+        if not handle:
+            return False
+        try:
+            return kernel.WaitForSingleObject(handle, 0) == 0x102  # WAIT_TIMEOUT: still running
+        finally:
+            kernel.CloseHandle(handle)
+
+    def _run(self) -> None:
+        import ctypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.SetThreadExecutionState.argtypes = [ctypes.c_uint32]
+        kernel.SetThreadExecutionState.restype = ctypes.c_uint32
+        try:
+            kernel.SetThreadExecutionState(_ES_CONTINUOUS | _ES_SYSTEM_REQUIRED)
+            self._ready.set()
+            while not self._stop.wait(2.0):
+                if not self._alive():
+                    break
+        finally:
+            kernel.SetThreadExecutionState(_ES_CONTINUOUS)
+            self._ready.set()
+
+    def poll(self) -> int | None:
+        return None if self._thread.is_alive() else 0
+
+    def terminate(self) -> None:
+        self._stop.set()
+        self._thread.join(5)
+
+    kill = terminate
+
+    def wait(self, timeout: float | None = None) -> int:
+        self._thread.join(timeout)
+        return 0
+
+
+def start_keep_awake(pid: int, why: str = "A backup is running") -> subprocess.Popen | _WindowsAwake | None:
     """Start the helper from ``keep_awake_command``; the caller terminates it when the work is done."""
+    if _WINDOWS:
+        return _WindowsAwake(pid)
     argv = keep_awake_command(pid, why)
     if argv is None:
         return None
@@ -227,8 +334,29 @@ def _parse_time(text: str) -> datetime:
 
 
 def _escape_pattern(path: Path) -> str:
-    """restic treats ``--exclude`` as a glob; keep a folder called ``[old]`` literal."""
+    """restic treats ``--exclude`` as a glob; keep a folder called ``[old]`` literal.
+
+    On Windows a backslash is the path separator and cannot escape anything: the path is written with
+    forward slashes and a ``[`` becomes the class ``[[]`` (``*`` and ``?`` cannot be in a Windows name)."""
+    if _WINDOWS:
+        return str(path).replace("\\", "/").replace("[", "[[]")
     return re.sub(r"([\\*?\[])", r"\\\1", str(path))
+
+
+def snapshot_subpath(path: Path | str) -> str:
+    """A folder as ``restic restore snapshot:<folder>`` wants it. Elsewhere that is the path itself; on
+    Windows restic lists ``C:\\Users\\me`` as ``/C/Users/me`` and ``\\\\server\\share\\x`` as ``/\\\\server\\share/x``,
+    and the subfolder syntax takes only forward slashes."""
+    text = str(path)
+    if not _WINDOWS:
+        return text
+    if text.startswith("\\\\"):  # \\server\share\rest
+        parts = text[2:].split("\\")
+        share = "\\\\" + "\\".join(parts[:2])
+        return "/" + "/".join([share, *parts[2:]]).rstrip("/")
+    if len(text) >= 2 and text[1] == ":" and text[0].isalpha():
+        return "/" + text[0] + "/" + text[2:].replace("\\", "/").lstrip("/")
+    return text.replace("\\", "/")
 
 
 def _int(value: object) -> int:
@@ -238,6 +366,64 @@ def _int(value: object) -> int:
 # ---------------------------------------------------------------------------
 # Running the process
 # ---------------------------------------------------------------------------
+_console_lock = threading.Lock()  # one console attach at a time: a process has only one console
+
+
+def _ctrl_break(pid: int) -> bool:
+    """Windows: send CTRL_BREAK to the process group ``pid`` (restic is started as its own group).
+
+    restic runs without a window, so it has a console of its own that this process does not share.
+    The event can only be sent from inside that console: this process attaches to it for a moment (leaving
+    its own, if it has one, and going back to it), ignores the event itself, sends it and lets go.
+    Go turns CTRL_BREAK into the same interrupt as SIGINT, so restic stops the way it does on Linux:
+    it ends the snapshot run, removes its lock and exits with 130. False if the event could not be sent."""
+    import ctypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    with _console_lock:
+        had_console = kernel.GetConsoleProcessList((ctypes.c_uint32 * 4)(), 4) > 0
+        if had_console:
+            kernel.FreeConsole()
+        sent = False
+        try:
+            if kernel.AttachConsole(pid):
+                try:
+                    kernel.SetConsoleCtrlHandler(None, True)
+                    sent = bool(kernel.GenerateConsoleCtrlEvent(1, pid))  # CTRL_BREAK_EVENT
+                    time.sleep(0.1)
+                finally:
+                    kernel.FreeConsole()
+                    kernel.SetConsoleCtrlHandler(None, False)
+        finally:
+            if had_console:
+                kernel.AttachConsole(0xFFFFFFFF)  # ATTACH_PARENT_PROCESS
+    return sent
+
+
+def _interrupt(proc: subprocess.Popen) -> None:
+    """Ask restic to stop cleanly: SIGINT; on Windows CTRL_BREAK, and if that cannot be sent, terminate."""
+    if _WINDOWS:
+        if not _ctrl_break(proc.pid):
+            proc.terminate()
+        return
+    proc.send_signal(signal.SIGINT)
+
+
+def _spawn_flags() -> dict:
+    """No window, and on Windows its own process group so that CTRL_BREAK reaches restic alone."""
+    flags = hidden_window()
+    if _WINDOWS:
+        flags["creationflags"] |= subprocess.CREATE_NEW_PROCESS_GROUP
+    return flags
+
+
+def _open_ssh_dir() -> Path | None:
+    """Windows' own OpenSSH (an optional feature that is on by default); restic starts ``ssh`` from PATH."""
+    root = os.environ.get("SystemRoot") or r"C:\Windows"
+    folder = Path(root) / "System32" / "OpenSSH"
+    return folder if (folder / "ssh.exe").is_file() else None
+
+
 @dataclass
 class _Outcome:
     code: int
@@ -283,6 +469,10 @@ class Restic:
             env.pop(name, None)
         env["RESTIC_PASSWORD"] = self.repo.password
         env["RESTIC_PROGRESS_FPS"] = "2"
+        if _WINDOWS and self.repo.location.startswith("sftp:"):
+            ssh_dir = _open_ssh_dir()  # first, so a Git or PuTTY ssh further along PATH is never the one used
+            if ssh_dir is not None:
+                env["PATH"] = os.pathsep.join([str(ssh_dir), env.get("PATH", "")])
         env.setdefault("RESTIC_CACHE_DIR", str(cache_dir() / "restic"))
         return env
 
@@ -309,6 +499,7 @@ class Restic:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
+                **_spawn_flags(),
             )
         except OSError as exc:
             raise ResticError("failed", f"restic could not be started: {exc.strerror or exc}") from exc
@@ -339,7 +530,7 @@ class Restic:
                 if cancel is not None and cancel.is_set() and interrupted_at is None:
                     interrupted_at = time.monotonic()
                     try:
-                        proc.send_signal(signal.SIGINT)
+                        _interrupt(proc)
                     except (OSError, ValueError):
                         proc.kill()
                 if interrupted_at is not None and time.monotonic() - interrupted_at > _CANCEL_GRACE:
@@ -562,7 +753,7 @@ class Restic:
             elif kind == "summary":
                 summary.update(data)
 
-        args = ["restore", "--json", f"{snapshot_id}:{Path(source)}", "--target", str(target)]
+        args = ["restore", "--json", f"{snapshot_id}:{snapshot_subpath(Path(source))}", "--target", str(target)]
         out = self._exec(args, on_line=on_line, keep=False, cancel=cancel, keep_awake=True)
         if out.code != 0:
             self._raise_for(out)

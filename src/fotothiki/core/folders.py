@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from . import fsutil
+
 NEW_FOLDER_NAME = "New folder"
 PART_SUFFIX = ".fotothiki-part"
 # Not allowed in a name on the external drives (exFAT) or on Windows; refused everywhere so a library can
@@ -80,7 +82,7 @@ def rename_folder(folder: Path, new_name: str) -> Path:
     target = folder.parent / new_name
     if target == folder:
         return folder
-    os.rename(folder, target)
+    fsutil.rename(folder, target)
     return target
 
 
@@ -153,12 +155,29 @@ class FolderMoveResult:
 
 def count_files(folder: Path) -> int:
     # os.walk follows a link passed as its starting directory even with followlinks=False.
-    if folder.is_symlink():
+    if fsutil.is_link(folder):
         return 0
     total = 0
-    for _dir, _subdirs, files in os.walk(folder):
+    for _dir, _subdirs, files in fsutil.walk(folder):
         total += len(files)
     return total
+
+
+def _discard_part(part: Path) -> None:
+    """Remove our own staging folder, whatever could not be removed staying behind. On Windows a copy of a
+    read-only photo is read-only too and would not go, so it is made writable first."""
+    if not fsutil.WINDOWS:
+        shutil.rmtree(part, ignore_errors=True)
+        return
+
+    def writable_then_again(function, path, _exc) -> None:
+        try:
+            os.chmod(path, stat.S_IWRITE)
+            function(path)
+        except OSError:
+            pass
+
+    shutil.rmtree(part, onexc=writable_then_again)
 
 
 def move_folder(folder: Path, target: Path, cancelled: Callable[[], bool] | None = None,
@@ -170,7 +189,7 @@ def move_folder(folder: Path, target: Path, cancelled: Callable[[], bool] | None
         result.error = "Something with that name is already there."
         return result
     try:
-        os.rename(folder, target)
+        fsutil.rename(folder, target)
         result.target = target
         return result
     except OSError as exc:
@@ -180,23 +199,23 @@ def move_folder(folder: Path, target: Path, cancelled: Callable[[], bool] | None
     part: Path | None = None
     try:
         root = folder.lstat()
-        if stat.S_ISLNK(root.st_mode):
+        if stat.S_ISLNK(root.st_mode) or fsutil.is_link(folder):  # on Windows also a junction
             raise OSError(errno.ELOOP, "A symbolic link to a folder cannot be moved across drives.", str(folder))
         # A staging folder only this call knows about: a folder that was already there is never touched.
         part = Path(tempfile.mkdtemp(dir=target.parent, prefix=target.name + ".", suffix=PART_SUFFIX))
         manifest = _copy_tree(folder, part, cancelled, progress)
         if manifest is None:
             result.cancelled = True
-            shutil.rmtree(part, ignore_errors=True)
+            _discard_part(part)
             return result
         if not os.path.samestat(root, folder.lstat()):
             raise OSError(errno.EBUSY, "The source folder changed while it was being copied.", str(folder))
         if target.exists():
             raise FileExistsError(errno.EEXIST, "Something with that name is already there.", str(target))
-        os.rename(part, target)
+        fsutil.rename(part, target)
     except OSError as exc:
         if part is not None:
-            shutil.rmtree(part, ignore_errors=True)
+            _discard_part(part)
         result.error = exc.strerror or str(exc)
         return result
     result.target = target
@@ -238,7 +257,7 @@ def _verify_one_to_one(part: Path, manifest: _Manifest) -> None:
     were folded into one, nothing is missing. Raises OSError, and the source is then left whole."""
     expected = len(manifest.files) + len(manifest.links) + len(manifest.dirs) - 1  # "." is the folder itself
     found = 0
-    for _dirpath, subdirs, files in os.walk(part, onerror=_raise):
+    for _dirpath, subdirs, files in fsutil.walk(part, onerror=_raise):
         found += len(subdirs) + len(files)
     if found != expected:
         raise OSError(errno.EIO, f"The copy holds {found} items where the folder has {expected}.", str(part))
@@ -250,7 +269,7 @@ def _verify_one_to_one(part: Path, manifest: _Manifest) -> None:
         if not ok:
             raise OSError(errno.EIO, f"The copy of {Path(rel).name} is missing or not complete.", str(part / rel))
     for rel in manifest.links:
-        if not (part / rel).is_symlink():
+        if not fsutil.is_link(part / rel):
             raise OSError(errno.EIO, f"The copy of {Path(rel).name} is missing.", str(part / rel))
     for rel in manifest.dirs:
         if not (part / rel).is_dir():
@@ -263,6 +282,12 @@ def _unchanged(before: os.stat_result, now: os.stat_result) -> bool:
             and before.st_ctime_ns == now.st_ctime_ns)
 
 
+def _unchanged_win(before: os.stat_result, now: os.stat_result) -> bool:
+    """Windows: ``_unchanged`` without the change time, which ``fstat`` and ``lstat`` report as different things."""
+    return (stat.S_ISREG(now.st_mode) and os.path.samestat(before, now)
+            and before.st_size == now.st_size and before.st_mtime_ns == now.st_mtime_ns)
+
+
 def _copy_tree(source: Path, part: Path, cancelled, progress) -> _Manifest | None:
     """Copy ``source`` into the existing empty folder ``part``, checking each file's size. None when
     cancelled. Raises OSError for anything that cannot be copied faithfully (unreadable folder, a symlink the
@@ -270,7 +295,7 @@ def _copy_tree(source: Path, part: Path, cancelled, progress) -> _Manifest | Non
     total = count_files(source)
     done = 0
     manifest = _Manifest({}, [], [])
-    for dirpath, subdirs, files in os.walk(source, onerror=_raise):
+    for dirpath, subdirs, files in fsutil.walk(source, onerror=_raise):
         here = Path(dirpath)
         rel_here = here.relative_to(source)
         into = part / rel_here
@@ -288,6 +313,8 @@ def _copy_tree(source: Path, part: Path, cancelled, progress) -> _Manifest | Non
             dst = into / name
             rel = str(rel_here / name)
             st = os.lstat(src)
+            if fsutil.WINDOWS and not stat.S_ISLNK(st.st_mode) and fsutil.is_link(src):
+                raise OSError(errno.EPERM, f"{name} is a junction or other link and cannot be copied.", str(src))
             if stat.S_ISLNK(st.st_mode):
                 try:
                     os.symlink(os.readlink(src), dst, target_is_directory=src.is_dir())
@@ -330,6 +357,8 @@ def _copy_tree(source: Path, part: Path, cancelled, progress) -> _Manifest | Non
 def _remove_copied(folder: Path, root: os.stat_result, target: Path, manifest: _Manifest) -> bool:
     """Remove from the old place what was copied and is unchanged. True when the old folder is gone."""
     # Anchor every removal to the original directory, even if its path becomes a link during cleanup.
+    if fsutil.WINDOWS:
+        return _remove_copied_windows(folder, root, target, manifest)
     if not hasattr(os, "fwalk") or os.unlink not in os.supports_dir_fd or os.rmdir not in os.supports_dir_fd:
         return False
     try:
@@ -346,6 +375,55 @@ def _remove_copied(folder: Path, root: os.stat_result, target: Path, manifest: _
     except OSError:
         return False
     return True
+
+
+def _remove_copied_windows(folder: Path, root: os.stat_result, target: Path, manifest: _Manifest) -> bool:
+    """The same rule by path (Windows has no directory descriptors): a file goes only when it is not a link,
+    its lstat is unchanged since the copy and its bytes equal the copy's; folders go bottom-up, only when
+    empty; no link is ever entered. True when the old folder is gone."""
+    try:
+        if fsutil.is_link(folder) or not os.path.samestat(root, folder.lstat()):
+            return False
+        links, dirs = set(manifest.links), set(manifest.dirs)
+        for here, subdirs, files in fsutil.walk(folder, topdown=False):
+            for name in files + subdirs:
+                path = Path(here) / name
+                rel = str(path.relative_to(folder))
+                try:
+                    st = os.lstat(path)
+                    if rel in manifest.files:
+                        before = manifest.files[rel]
+                        if (not fsutil.is_link(path) and _unchanged(before, st)
+                                and _same_bytes(path, before, target / rel)):
+                            fsutil.remove_file(path)
+                    elif stat.S_ISLNK(st.st_mode) and rel in links:
+                        fsutil.remove_file(path)
+                    elif stat.S_ISDIR(st.st_mode) and not fsutil.is_link(path) and rel in dirs:
+                        fsutil.remove_dir(path)  # only when empty
+                except OSError:
+                    pass
+        if not os.path.samestat(root, folder.lstat()):
+            return False
+        fsutil.remove_dir(folder)
+    except OSError:
+        return False
+    return True
+
+
+def _same_bytes(path: Path, before: os.stat_result, copy: Path) -> bool:
+    """Windows version of ``_matches_copy``: compare the bytes and recheck both names."""
+    if fsutil.is_link(path) or fsutil.is_link(copy):
+        return False
+    with open(path, "rb") as src, open(copy, "rb") as dst:
+        saved = os.fstat(dst.fileno())
+        if not _unchanged_win(before, os.fstat(src.fileno())) or not stat.S_ISREG(saved.st_mode):
+            return False
+        if saved.st_size != before.st_size:
+            return False
+        while chunk := src.read(1024 * 1024):
+            if dst.read(len(chunk)) != chunk:
+                return False
+        return (not dst.read(1) and _unchanged_win(saved, copy.lstat()) and _unchanged_win(before, path.lstat()))
 
 
 def _matches_copy(parent: int, name: str, before: os.stat_result, copy: Path) -> bool:

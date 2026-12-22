@@ -25,14 +25,14 @@ from __future__ import annotations
 import base64
 import json
 import sqlite3
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import records as rec
 from .records import FILE, FOLDER, GONE, Header, Record
-from .scan import Found, Problem, fold
+from .scan import Found, Problem, fold, stays_on_storage
 
 SCHEMA = 2  # 2: the change time of a file (``disk_ctime_ns``, ``ctime_ns``) is kept next to its size and date
 LOG_BATCH = 2000  # at most this many records in one record file
@@ -563,6 +563,71 @@ class State:
     def problems(self) -> list[Problem]:
         rows = self._db.execute("SELECT path, code, is_dir FROM problems ORDER BY path").fetchall()
         return [Problem(row[0], row[1], bool(row[2])) for row in rows]
+
+    def stays_on_storage(self) -> list[tuple[str, str]]:
+        """(path, code) of what the last look left on the storage because this system cannot hold it (Windows:
+        names it cannot use, or that differ only by case from another; see ``scan.stays_on_storage``)."""
+        rows = self._db.execute("SELECT path, code FROM problems ORDER BY path").fetchall()
+        return [(path, code) for path, code in rows if stays_on_storage(code)]
+
+    def remote_live_paths(self) -> Iterator[str]:
+        """Every path some record on the storage says is there (a file or a folder), once, in name order."""
+        cursor = self._db.cursor()
+        cursor.execute("SELECT DISTINCT path FROM remote WHERE kind != ? ORDER BY path", (GONE,))
+        while True:
+            rows = cursor.fetchmany(1000)
+            if not rows:
+                return
+            for (path,) in rows:
+                yield path
+
+    def remote_case_groups(self, skip: Callable[[str], bool]) -> list[list[tuple[str, bool]]]:
+        """Groups of paths on the storage that differ only by case or accent form, as (path, is a folder): the
+        paths themselves and every folder they lie in, except what ``skip`` says is out. Only groups of two or
+        more are returned. Goes through a scratch table, so a large library does not sit in memory."""
+        with self:
+            db = self._db
+            db.execute("CREATE TEMP TABLE IF NOT EXISTS rfold (path TEXT PRIMARY KEY, fold TEXT NOT NULL, dir INTEGER NOT NULL)")
+            db.execute("DELETE FROM rfold")
+            upsert = (
+                "INSERT INTO rfold (path, fold, dir) VALUES (?, ?, ?)"
+                " ON CONFLICT(path) DO UPDATE SET dir = MAX(dir, excluded.dir)"
+            )
+            try:
+                batch: list[tuple[str, str, int]] = []
+                for path in self.remote_live_paths():
+                    if skip(path):
+                        continue
+                    parts = path.split("/")
+                    for number in range(1, len(parts)):
+                        folder = "/".join(parts[:number])
+                        batch.append((folder, fold(folder), 1))
+                    batch.append((path, fold(path), 0))
+                    if len(batch) >= 2000:
+                        db.executemany(upsert, batch)
+                        batch.clear()
+                db.executemany(upsert, batch)
+                db.execute("CREATE INDEX IF NOT EXISTS rfold_fold ON rfold (fold)")
+                groups = []
+                for (key,) in db.execute("SELECT fold FROM rfold GROUP BY fold HAVING COUNT(*) > 1 ORDER BY fold").fetchall():
+                    groups.append([(p, bool(d)) for p, d in db.execute(
+                        "SELECT path, dir FROM rfold WHERE fold = ? ORDER BY path", (key,)
+                    ).fetchall()])
+                return groups
+            finally:
+                db.execute("DROP INDEX IF EXISTS rfold_fold")
+                db.execute("DELETE FROM rfold")
+
+    def is_kept_on_storage(self, path: str) -> bool:
+        """True when ``path`` is, or lies inside, something the last look left on the storage because this
+        system cannot hold it (``stays_on_storage``)."""
+        parts = path.split("/")
+        names = ["/".join(parts[: n + 1]) for n in range(len(parts))]
+        marks = ",".join("?" * len(names))
+        rows = self._db.execute(
+            f"SELECT code FROM problems WHERE path IN ({marks}) AND (is_dir = 1 OR path = ?)", (*names, path)
+        ).fetchall()
+        return any(stays_on_storage(code) for (code,) in rows)
 
     def is_unknown(self, path: str) -> bool:
         """True when the last walk could not see ``path``: it is, or is inside, something that had a problem.

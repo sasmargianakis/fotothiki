@@ -17,6 +17,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from . import legacy, sidecar, tagnames
+from . import fsutil
 
 SCHEMA = 1
 
@@ -73,7 +74,10 @@ class TagIndex:
                 if attempt:
                     raise
                 for suffix in ("", "-wal", "-shm"):  # a record that cannot be read is made anew
-                    Path(str(self._file) + suffix).unlink(missing_ok=True)
+                    try:
+                        fsutil.remove_file(str(self._file) + suffix)
+                    except FileNotFoundError:
+                        pass
         raise AssertionError("unreachable")
 
     def close(self) -> None:

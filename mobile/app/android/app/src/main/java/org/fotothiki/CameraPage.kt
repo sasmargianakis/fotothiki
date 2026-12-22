@@ -8,12 +8,58 @@ import java.text.DateFormat
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import java.util.concurrent.atomic.AtomicBoolean
+import android.graphics.drawable.ClipDrawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.ProgressBar
 
 internal const val CAMERA_ACCESS = 74
 internal const val CAMERA_PICK = 75
+internal const val STOPPING = "Stopping after this file…"
+
+// Colours of the upload page, as in mockups/camera-upload-progress.html.
+private const val ACCENT = 0xff7fb2ff.toInt()
+private const val TRACK = 0xff3a3a3a.toInt()
+private const val OUTLINE = 0xff4a4a4a.toInt()
+private const val OFF_TEXT = 0xff7a7a7a.toInt()
+private const val OFF_LINE = 0xff383838.toInt()
+
+internal fun speedText(bytesPerSecond: Double) = "%.1f MB/s".format(bytesPerSecond / 1e6)
+
+private fun mb(bytes: Long) = "%.1f".format(bytes / 1e6)
+
+/** Never to the second: whole minutes, and five-minute steps from an hour on. */
+private fun timeLeft(seconds: Long): String {
+    fun count(n: Long, unit: String) = "$n $unit" + if (n == 1L) "" else "s"
+    val minutes = maxOf(1L, (seconds + 30) / 60)
+    if (minutes < 60) return "About ${count(minutes, "minute")} left"
+    val rounded = (minutes + 2) / 5 * 5
+    val rest = if (rounded % 60 == 0L) "" else " " + count(rounded % 60, "minute")
+    return "About ${count(rounded / 60, "hour")}$rest left"
+}
+
+/** A thin rounded bar; [max] is 1000. */
+private fun MainActivity.uploadBar(parent: LinearLayout, height: Int) =
+    ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+        fun shape(colour: Int) = GradientDrawable().apply {
+            setColor(colour)
+            cornerRadius = dp(height).toFloat() / 2
+        }
+        progressDrawable = LayerDrawable(arrayOf(shape(TRACK),
+            ClipDrawable(shape(ACCENT), Gravity.START, ClipDrawable.HORIZONTAL))).apply {
+            setId(0, android.R.id.background)
+            setId(1, android.R.id.progress)
+        }
+        max = 1000
+        place(this, parent, dp(height), gap = 4)
+    }
 
 internal fun MainActivity.cameraPage() {
+    manualUpload?.let { showUpload(it); return }
     page("Camera uploads", { viewerSettings() })
     hint("DCIM/Camera → Mobile/dd-mm-YYYY")
     hint("Upload originals to your connected library. Removing a camera photo never deletes an upload.")
@@ -113,30 +159,108 @@ private fun MainActivity.cameraReady(action: String) {
 }
 
 internal fun MainActivity.cameraRun(picked: List<Uri>?) {
-    val options = cameraOptions()
-    options.blocked(this)?.let { message(it); return }
-    val stopped = AtomicBoolean()
-    val stop: Action = { stopped.set(true); cameraPage() }
-    page("Camera uploads", stop)
-    val status = heading("Checking camera photos…")
-    val detail = hint("Keep Fotothiki open. Completed uploads stay on storage.")
-    button("Stop after current file", bottom, action = stop)
-    work({
-        if (!cameraBusy.compareAndSet(false, true)) return@work "Another camera upload is running."
-        try {
-            val batch = module("phone_camera").callAttr("CameraBatch", applicationContext)!!
-            try {
-                val report = uploadCamera(batch, options, picked, { stopped.get() || isDestroyed }) {
-                    runOnUiThread { if (!stopped.get() && !isDestroyed) status.text = it }
-                }
-                cameraPrefs.edit().putString("report", report.summary).apply()
-                report.summary
-            } finally { batch.callAttr("close") }
-        } finally { cameraBusy.set(false) }
-    }, { status.text = "Could not scan. Check file access and storage, then try again." }) {
-        bottom.removeAllViews()
-        status.text = it
-        detail.text = "Only verified files were newly uploaded and checked. Review skipped or failed files before freeing space."
-        button("View albums") { viewerHome(true) }
+    if (!cameraBusy.compareAndSet(false, true)) {
+        message("Another camera upload is running.")
+        return
     }
+    val run = ManualUpload(cameraOptions(), picked)
+    manualUpload = run
+    try {
+        startForegroundService(Intent(this, CameraService::class.java))
+    } catch (_: RuntimeException) {
+        manualUpload = null
+        cameraBusy.set(false)
+        message("Could not start camera uploads. Try again.")
+        return
+    }
+    showUpload(run)
+    if (android.os.Build.VERSION.SDK_INT >= 33 &&
+        checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1802)
+}
+
+internal fun MainActivity.showUpload(run: ManualUpload) {
+    page("Camera uploads", { if (run.report == null) viewerSettings() else cameraPage() })
+    val status = heading("")
+    // Everything that only shows while the upload runs; the end screen hides it.
+    val live = panel(body)
+    val overall = uploadBar(live, 8)
+    val counts = label("", live, 14)
+    val left = hint("", live)
+    val box = panel(live).apply {
+        setPadding(dp(12), dp(9), dp(12), dp(12))
+        background = GradientDrawable().apply {
+            cornerRadius = dp(10).toFloat()
+            setStroke(dp(1), OUTLINE)
+        }
+        (layoutParams as LinearLayout.LayoutParams).setMargins(dp(2), dp(12), dp(2), dp(10))
+    }
+    val name = label("", box, 14).apply {
+        isSingleLine = true
+        ellipsize = TextUtils.TruncateAt.END
+    }
+    val line = panel(box, true)
+    val what = hint("", line)
+    val speed = hint("", line).apply { layoutParams = LinearLayout.LayoutParams(-2, -2) }
+    val file = uploadBar(box, 4)
+    val detail = hint("")
+    val stop = button("Stop after current file", bottom) {}
+
+    fun render() {
+        val stopping = run.stopped.get()
+        val view = run.view
+        val waiting = run.waiting
+        status.text = when {
+            stopping -> STOPPING
+            waiting != null || view == null -> waiting.orEmpty()
+            else -> "Uploading ${view.index + 1} of ${view.total}"
+        }
+        detail.text = if (stopping) "The file being uploaded is finished and checked first, so nothing is left " +
+            "half-uploaded. The rest stays on the phone for the next upload."
+        else "You can turn off the screen or leave Fotothiki. Completed uploads stay on storage."
+        if (stopping && stop.isEnabled) {
+            stop.isEnabled = false
+            stop.text = "Stopping…"
+            stop.setTextColor(OFF_TEXT)
+            (stop.background as GradientDrawable).setStroke(dp(1), OFF_LINE)
+        }
+        live.visibility = if (view == null) View.GONE else View.VISIBLE
+        if (view == null) return
+        overall.progress = if (view.total > 0) (view.index * 1000L / view.total).toInt() else 0
+        counts.text = "${view.verified} verified · ${view.duplicates} duplicates · ${view.failed} failed"
+        left.text = if (stopping) "No new file will be started" else view.secondsLeft?.let(::timeLeft).orEmpty()
+        box.visibility = if (view.name.isEmpty() || waiting != null) View.GONE else View.VISIBLE
+        name.text = view.name
+        val bytes = " · ${mb(view.done)} of ${mb(view.size)} MB"
+        what.text = when (view.step) {
+            "sending" -> "Sending$bytes"
+            "checking" -> "Checking the upload$bytes"
+            else -> "Preparing"
+        }
+        speed.text = view.speed?.let(::speedText).orEmpty()
+        file.progress = if (view.step != "preparing" && view.size > 0) (view.done * 1000 / view.size).toInt() else 0
+    }
+    stop.setOnClickListener {
+        run.stopped.set(true)
+        render()
+        // The service updates its notification at once.
+        runCatching { startService(Intent(this, CameraService::class.java).setAction("stop")) }
+    }
+    render()
+    status.post(object : Runnable {
+        override fun run() {
+            if (isDestroyed || !status.isAttachedToWindow) return
+            val result = run.report
+            if (result == null) {
+                render()
+                status.postDelayed(this, 250)
+                return
+            }
+            live.visibility = View.GONE
+            bottom.removeAllViews()
+            status.text = result
+            detail.text = "Only verified files were newly uploaded and checked. Review skipped or failed files before freeing space."
+            button("View albums") { viewerHome(true) }
+        }
+    })
 }

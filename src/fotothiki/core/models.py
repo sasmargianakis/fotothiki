@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .paths import cache_dir
+from . import fsutil
 
 
 class Model(NamedTuple):
@@ -120,12 +121,12 @@ def fetch(target_dir: Path | None = None, opener: Opener | None = None,
             if got != model.sha256:
                 raise FetchError(f"{model.name}: the download is not the expected file "
                                  f"(SHA-256 {got}), so it was not kept.")
-            os.replace(tmp_name, target)
+            fsutil.replace(tmp_name, target)
             os.chmod(target, 0o644)
             progress(f"{model.name}: done")
         finally:
             if os.path.exists(tmp_name):
-                os.unlink(tmp_name)
+                fsutil.remove_file(tmp_name)
     return paths
 
 

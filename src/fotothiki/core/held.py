@@ -41,7 +41,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import legacy, noreplace
+from . import fsutil, legacy, noreplace
 
 HELD_DIR = legacy.HELD_DIR
 INCOMING = "incoming"
@@ -135,7 +135,7 @@ def _is_inside_held(root: Path, target: Path) -> bool:
     """
     held = held_dir(root)
     try:
-        if held.is_symlink() or not held.is_dir():
+        if fsutil.is_link(held) or not held.is_dir():
             return False
         real_held = held.resolve(strict=True)
         probe = Path(os.path.abspath(target))
@@ -149,11 +149,11 @@ def _count_tree(path: Path) -> tuple[int, int]:
     """(files, bytes) under ``path`` without following links; a link counts as a file of its own size."""
     count = size = 0
     try:
-        if path.is_symlink() or path.is_file():
+        if fsutil.is_link(path) or path.is_file():
             return 1, path.lstat().st_size
     except OSError:
         return 0, 0
-    for folder, _dirs, files in os.walk(path, followlinks=False):
+    for folder, _dirs, files in fsutil.walk(path):
         for name in files:
             try:
                 size += os.lstat(os.path.join(folder, name)).st_size
@@ -162,7 +162,7 @@ def _count_tree(path: Path) -> tuple[int, int]:
                 continue
         for name in _dirs:  # a link to a folder is listed here and is not descended into
             full = os.path.join(folder, name)
-            if os.path.islink(full):
+            if fsutil.islink_quiet(full):
                 count += 1
     return count, size
 
@@ -172,19 +172,19 @@ def _remove_tree(root: Path, target: Path) -> tuple[int, int]:
     if not _is_inside_held(root, target):
         raise HeldError(f"Refusing to remove {target}: it is not inside the holding folder.")
     count, size = _count_tree(target)
-    if target.is_symlink() or not target.is_dir():
-        target.unlink()
+    if fsutil.is_link(target) or not target.is_dir():
+        fsutil.remove_file(target)
         return count, size
-    for folder, dirs, files in os.walk(target, topdown=False, followlinks=False):
+    for folder, dirs, files in fsutil.walk(target, topdown=False):
         for name in files:
-            os.unlink(os.path.join(folder, name))
+            fsutil.remove_file(os.path.join(folder, name))
         for name in dirs:
             full = os.path.join(folder, name)
-            if os.path.islink(full):
-                os.unlink(full)
+            if fsutil.islink_quiet(full):
+                fsutil.remove_file(full)
             else:
-                os.rmdir(full)
-    os.rmdir(target)
+                fsutil.remove_dir(full)
+    fsutil.remove_dir(target)
     return count, size
 
 
@@ -193,7 +193,7 @@ def _prune_empty(root: Path, start: Path, stop: Path) -> None:
     current = start
     while current != stop and stop in current.parents and _is_inside_held(root, current):
         try:
-            current.rmdir()
+            fsutil.remove_dir(current)
         except OSError:
             return
         current = current.parent
@@ -206,7 +206,7 @@ def ensure_held_local(root: Path | str) -> Path:
     """Create ``<root>/.fotothiki-held``: Unison dies with a fatal error when the parent of its backup folder is missing."""
     legacy.migrate_held(root)
     path = held_dir(root)
-    if path.is_symlink():
+    if fsutil.is_link(path):
         raise HeldError(f"{path} is a link; remove it so the sync can keep its holding folder there.")
     path.mkdir(parents=True, exist_ok=True)
     return path
@@ -216,8 +216,8 @@ def _has_content(path: Path) -> bool:
     """True when anything but folders is in ``path``, and when a folder in it could not be read: what could not
     be seen counts as content, never as empty."""
     unreadable: list[OSError] = []
-    for folder, dirs, files in os.walk(path, onerror=unreadable.append, followlinks=False):
-        if files or any(os.path.islink(os.path.join(folder, d)) for d in dirs):
+    for folder, dirs, files in fsutil.walk(path, onerror=unreadable.append):
+        if files or any(fsutil.islink_quiet(os.path.join(folder, d)) for d in dirs):
             return True
     return bool(unreadable)
 
@@ -225,18 +225,18 @@ def _has_content(path: Path) -> bool:
 def _remove_empty_folders(root: Path, top: Path) -> None:
     """rmdir every folder in ``top`` and ``top`` itself, deepest first. A folder that holds anything, or that
     could not be read, stays (rmdir refuses it): nothing but empty folders is ever removed here."""
-    if not _is_inside_held(root, top) or top.is_symlink():
+    if not _is_inside_held(root, top) or fsutil.is_link(top):
         return
-    for folder, dirs, _files in os.walk(top, topdown=False, followlinks=False):
+    for folder, dirs, _files in fsutil.walk(top, topdown=False):
         for name in dirs:
             full = os.path.join(folder, name)
-            if not os.path.islink(full):
+            if not fsutil.islink_quiet(full):
                 try:
-                    os.rmdir(full)
+                    fsutil.remove_dir(full)
                 except OSError:
                     pass
     try:
-        os.rmdir(top)
+        fsutil.remove_dir(top)
     except OSError:
         pass
 
@@ -247,7 +247,7 @@ def seal(root: Path | str, now: datetime, incoming_name: str = INCOMING) -> str 
     root = Path(root)
     legacy.migrate_held(root)
     incoming = incoming_dir(root, incoming_name)
-    if incoming.is_symlink() or not incoming.is_dir() or not _is_inside_held(root, incoming):
+    if fsutil.is_link(incoming) or not incoming.is_dir() or not _is_inside_held(root, incoming):
         return None
     if not _has_content(incoming):
         _remove_empty_folders(root, incoming)  # rmdir only: a file that arrived meanwhile stays where it is
@@ -257,14 +257,14 @@ def seal(root: Path | str, now: datetime, incoming_name: str = INCOMING) -> str 
     while os.path.lexists(held_dir(root) / name):
         n += 1
         name = f"{base}-{n}"
-    os.rename(incoming, held_dir(root) / name)
+    fsutil.rename(incoming, held_dir(root) / name)
     return name
 
 
 def _batch_folders(root: Path) -> list[tuple[str, datetime, Path]]:
     folder = held_dir(root)
     found = []
-    if folder.is_symlink():  # a link in place of the folder: never look through it
+    if fsutil.is_link(folder):  # a link in place of the folder: never look through it
         return found
     try:
         entries = list(os.scandir(folder))
@@ -273,7 +273,9 @@ def _batch_folders(root: Path) -> list[tuple[str, datetime, Path]]:
     for entry in entries:
         when = batch_time(entry.name)
         try:
-            real_dir = when is not None and entry.is_dir(follow_symlinks=False)
+            # a junction is a folder to ``is_dir`` on Windows; it is a link all the same and is never looked through
+            real_dir = (when is not None and entry.is_dir(follow_symlinks=False)
+                        and not fsutil.is_link_entry(entry))
         except OSError:
             real_dir = False
         if real_dir:
@@ -284,7 +286,7 @@ def _batch_folders(root: Path) -> list[tuple[str, datetime, Path]]:
 
 def _files_in(folder: Path) -> list[HeldFile]:
     files = []
-    for current, dirs, names in os.walk(folder, followlinks=False):
+    for current, dirs, names in fsutil.walk(folder):
         dirs.sort()
         for name in sorted(names):
             full = Path(current) / name
@@ -310,7 +312,7 @@ def stats(root: Path | str) -> tuple[int, int]:
     paths = [path for _n, _w, path in _batch_folders(root)]
     for name in (INCOMING, INCOMING_STORAGE):
         incoming = incoming_dir(root, name)
-        if not held_dir(root).is_symlink() and incoming.is_dir() and not incoming.is_symlink():
+        if not fsutil.is_link(held_dir(root)) and incoming.is_dir() and not fsutil.is_link(incoming):
             paths.append(incoming)
     for path in paths:
         c, s = _count_tree(path)
@@ -338,7 +340,12 @@ def expire(root: Path | str, days: int, now: datetime, *, storage_incoming: bool
     count = size = 0
     for _name, when, path in _batch_folders(root):
         if when + timedelta(days=days) <= now:
-            c, s = _remove_tree(root, path)
+            try:
+                c, s = _remove_tree(root, path)
+            except OSError:
+                if not fsutil.WINDOWS:
+                    raise
+                continue  # Windows: a file still in use; the batch stays and is tried again next time
             count += c
             size += s
     return count, size
@@ -365,7 +372,7 @@ def empty(root: Path | str, batches=None) -> tuple[int, int]:
     targets = [path for name, _w, path in _batch_folders(root) if batches is None or name in batches]
     for name in (INCOMING, INCOMING_STORAGE) if batches is None else ():
         incoming = incoming_dir(root, name)
-        if not held_dir(root).is_symlink() and os.path.lexists(incoming):
+        if not fsutil.is_link(held_dir(root)) and os.path.lexists(incoming):
             targets.append(incoming)
     for path in targets:
         c, s = _remove_tree(root, path)
@@ -566,33 +573,31 @@ def restore_storage(store, root: Path | str, batch: str, rel: str) -> Restored:
         folder = None
         try:
             # Reached one folder at a time, never through a link: a link on the way could lead out of the library.
-            folder = noreplace.open_folder(root, parts[:-1], create=True)
-            size = 0
-            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
-            with open(os.open(temp, flags, 0o666, dir_fd=folder), "wb") as out:
-                for piece in store.read(f"{_storage_held(store)}/{batch}/{held_file.rel}"):
-                    size += len(piece)
-                    out.write(piece)
-                out.flush()
-                os.fsync(out.fileno())
-            if size != held_file.size:
-                raise OSError("The copy from the storage is not whole.")
-            if not noreplace.move_new(temp, parts[-1], src_dir_fd=folder, dst_dir_fd=folder):
-                result.clashes.append(target_rel)  # a file got there meanwhile: it stays as it is
-                continue
+            with noreplace.folder(root, parts[:-1], create=True) as folder:
+                try:
+                    size = 0
+                    with folder.create_new(temp) as out:
+                        for piece in store.read(f"{_storage_held(store)}/{batch}/{held_file.rel}"):
+                            size += len(piece)
+                            out.write(piece)
+                        out.flush()
+                        os.fsync(out.fileno())
+                    if size != held_file.size:
+                        raise OSError("The copy from the storage is not whole.")
+                    if not folder.move_within(temp, parts[-1]):
+                        result.clashes.append(target_rel)  # a file got there meanwhile: it stays as it is
+                        continue
+                finally:
+                    try:
+                        folder.unlink(temp)
+                    except OSError:
+                        pass
         except noreplace.Blocked:
             result.failed.append((target_rel, _THROUGH_A_LINK))
             continue
         except Exception as exc:  # the storage's own errors too: one file that fails does not stop the rest
             result.failed.append((target_rel, getattr(exc, "strerror", None) or str(exc)))
             continue
-        finally:
-            if folder is not None:
-                try:
-                    os.unlink(temp, dir_fd=folder)
-                except OSError:
-                    pass
-                os.close(folder)
         result.restored.append(target_rel)
     return result
 
@@ -621,18 +626,18 @@ def restore(root: Path | str, batch: str, rel: str) -> Restored:
     rel = _clean_rel(rel)
     batch_dir = held_dir(root) / batch
     source = batch_dir / rel if rel else batch_dir
-    if not _is_inside_held(root, batch_dir) or batch_dir.is_symlink() or not batch_dir.is_dir():
+    if not _is_inside_held(root, batch_dir) or fsutil.is_link(batch_dir) or not batch_dir.is_dir():
         raise HeldError("That batch is not in the holding folder any more.")
     if not os.path.lexists(source) or (rel and not _is_inside_held(root, source)):
         raise HeldError("That file is not in the holding folder any more.")
 
     result = Restored()
     wanted: list[Path] = []
-    if source.is_dir() and not source.is_symlink():
-        for current, dirs, names in os.walk(source, followlinks=False):
+    if source.is_dir() and not fsutil.is_link(source):
+        for current, dirs, names in fsutil.walk(source):
             dirs.sort()
             wanted += [Path(current) / n for n in sorted(names)]
-            wanted += [Path(current) / d for d in sorted(dirs) if os.path.islink(os.path.join(current, d))]
+            wanted += [Path(current) / d for d in sorted(dirs) if fsutil.islink_quiet(os.path.join(current, d))]
     else:
         wanted.append(source)
 
@@ -654,16 +659,16 @@ def restore(root: Path | str, batch: str, rel: str) -> Restored:
         try:
             # Reached one folder at a time, never through a link (it could lead out of the library), and given
             # its name only while that name is free: a file that got there after the look above stays as it is.
-            folder = noreplace.open_folder(root, parts[:-1], create=True)
-            try:
-                moved = noreplace.move_new(path, parts[-1], dst_dir_fd=folder)
-            finally:
-                os.close(folder)
+            with noreplace.folder(root, parts[:-1], create=True) as folder:
+                moved = folder.move_in(path, parts[-1])
         except noreplace.Blocked:
             result.failed.append((target_rel, _THROUGH_A_LINK))
             continue
         except OSError as exc:
             result.failed.append((target_rel, exc.strerror or str(exc)))
+            continue
+        except ValueError as exc:  # a name this system does not keep as it is (Windows)
+            result.failed.append((target_rel, str(exc)))
             continue
         if not moved:
             result.clashes.append(target_rel)
@@ -671,8 +676,8 @@ def restore(root: Path | str, batch: str, rel: str) -> Restored:
         result.restored.append(target_rel)
 
     # Tidy up: only empty folders go, and the batch with them once nothing is left in it.
-    start = source if source.is_dir() and not source.is_symlink() else source.parent
-    for current, _dirs, _files in os.walk(start, topdown=False, followlinks=False):
+    start = source if source.is_dir() and not fsutil.is_link(source) else source.parent
+    for current, _dirs, _files in fsutil.walk(start, topdown=False):
         _prune_empty(root, Path(current), batch_dir.parent)
     if start.exists():
         _prune_empty(root, start, batch_dir.parent)
@@ -684,7 +689,7 @@ def _blocked_by_file(root: Path, folder: Path) -> bool:
     current = folder
     while current != root and root in current.parents:
         if os.path.lexists(current):
-            return not current.is_dir() or current.is_symlink()
+            return not current.is_dir() or fsutil.is_link(current)
         current = current.parent
     return False
 
@@ -840,7 +845,7 @@ def free_local(stat, root: Path | str, local: str, path: str, content_hash: str,
     if (after.st_size, after.st_mtime_ns, after.st_ino) != (before.st_size, before.st_mtime_ns, before.st_ino):
         raise HeldError("The file changed while it was checked.")
     try:
-        os.unlink(target)
+        fsutil.remove_file(target)
     except OSError as exc:
         raise HeldError("The file could not be removed.") from exc
     return size

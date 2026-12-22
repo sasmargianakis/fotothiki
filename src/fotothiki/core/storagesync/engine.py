@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from .. import held, legacy, neversync, noreplace
+from .. import fsutil, held, legacy, neversync, noreplace, winnames
 from ..storage_status import (
     PREVIEWING, NOT_SET_UP, MISSING, EMPTY, NO_LIBRARY, OTHER_LIBRARY, COPIED,
     OUTDATED, NEWER, RUNNING, NOT_EMPTY, CONFLICT, SETTINGS, BIG_DELETE,
@@ -80,12 +80,28 @@ PREVIEW_UNUSED_DAYS = 30  # at least: the holding days when they are longer
 TRANSFERS = 4  # files moved at the same time
 
 
+def _windows_memory() -> int:
+    """The computer's memory in bytes (Windows has no ``os.sysconf``)."""
+    import ctypes
+
+    class Status(ctypes.Structure):  # MEMORYSTATUSEX
+        _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+            (name, ctypes.c_ulonglong) for name in ("total", "free", "page_total", "page_free", "virtual_total",
+                                                    "virtual_free", "extended")]
+
+    status = Status()
+    status.length = ctypes.sizeof(Status)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        raise OSError("the memory size could not be read")
+    return status.total
+
+
 def _preview_workers() -> int:
     """Photos whose browsing copies are rendered at the same time (#25): half the cores, at most four, and one for
     every 4 GB of memory (a 24 MP photo takes about 450 MB while it renders)."""
     workers = min(4, max(1, (os.cpu_count() or 2) // 2))
     try:
-        memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+        memory = _windows_memory() if fsutil.WINDOWS else os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
     except (AttributeError, ValueError, OSError):
         return workers
     return max(1, min(workers, memory // (4 * 1024**3)))
@@ -116,6 +132,16 @@ KEEP_WAITS = 60.0  # seconds "Keep on this device" waits for a running sync to l
 MAX_SETTINGS = rec.MAX_INLINE
 
 _NO_LINKS = {errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV, errno.ENOSYS, errno.EMLINK, errno.EACCES}
+# Windows says "no hard links on this drive" (FAT, exFAT, SMB shares, cloud folders) with these.
+_WIN_NO_LINKS = {1, 50}  # winerror: ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED
+_WIN_NO_LINK_ERRNO = {errno.EINVAL, errno.ENOSYS, errno.EACCES}
+
+
+def _no_hard_links(exc: OSError) -> bool:
+    """Whether ``exc``, from ``os.link``, says this drive cannot make a hard link (not that the name is taken)."""
+    if exc.errno in _NO_LINKS:
+        return True
+    return fsutil.WINDOWS and (getattr(exc, "winerror", None) in _WIN_NO_LINKS or exc.errno in _WIN_NO_LINK_ERRNO)
 
 
 class Stopped(Exception):
@@ -180,6 +206,7 @@ class Summary:
     thumbs_fetched: int = 0
     thumbs_removed: int = 0
     problems: int = 0  # paths the walk could not use (unreadable, name clash, bad name)
+    stays: list[tuple[str, str]] = field(default_factory=list)  # (path, why): left on the storage, Windows cannot hold it
     notes: list[str] = field(default_factory=list)
     changed_here: list[str] = field(default_factory=list)  # library paths this sync added, replaced, moved or removed on this device
 
@@ -220,6 +247,7 @@ class Look:
     remove_there: int = 0
     left: int = 0  # could not be looked at this time
     problems: int = 0
+    stays: int = 0  # left on the storage because this system cannot hold the name (Windows)
 
 
 @dataclass
@@ -415,7 +443,7 @@ class Engine:
         # Do this before recording the new identity. A comparison can leave the phone
         # waiting for Start indefinitely, and the previous library must not show meanwhile.
         if self.previews_dir is not None and info.library_id != previous_library:
-            (self.previews_dir / PREVIEW_INDEX).unlink(missing_ok=True)
+            _forget(self.previews_dir / PREVIEW_INDEX)
             self._prune_previews(set())
             self._prune_thumbs(set())
         if self.previews_dir is not None and had and info.library_id != had:
@@ -542,6 +570,7 @@ class Engine:
                 elif question.kind == DELETED_ELSEWHERE:
                     found.deleted_elsewhere += int(question.data.get("count") or 0)
             found.left, found.problems = len(self.summary.left), self.summary.problems
+            found.stays = len(self.summary.stays)
             return found
 
     def free(self, folders: tuple[str, ...] | list[str], cancel: Callable[[], bool] | None = None) -> Freed:
@@ -642,11 +671,11 @@ class Engine:
         """Folders that are empty after their files left go too, deepest first. A folder with anything in it
         stays (``rmdir`` removes only an empty one)."""
         top = self._target(folder)
-        if top.is_symlink() or not top.is_dir():
+        if fsutil.is_link(top) or not top.is_dir():
             return
-        for current, _dirs, _files in os.walk(top, topdown=False):
+        for current, _dirs, _files in fsutil.walk(top, topdown=False):
             try:
-                os.rmdir(current)
+                fsutil.remove_dir(current)
             except OSError:
                 pass
 
@@ -663,9 +692,12 @@ class Engine:
     def waiting(self) -> int:
         """How many paths differ from the last sync, by the last walk (the "changes waiting" number)."""
         state = self.state
+        paths = state.changed_paths()
+        if fsutil.WINDOWS:  # what stays on the storage on purpose is not a change waiting
+            paths = (path for path in paths if not state.is_kept_on_storage(path))
         if not self.away and not self.away_all:
-            return sum(1 for _ in state.changed_paths())
-        return sum(1 for path in state.changed_paths() if not (self.is_away(path) and state.disk(path) is None))
+            return sum(1 for _ in paths)
+        return sum(1 for path in paths if not (self.is_away(path) and state.disk(path) is None))
 
     def is_away(self, path: str) -> bool:
         """True for a path inside a folder this device does not keep. A device that keeps previews keeps the
@@ -711,7 +743,7 @@ class Engine:
     # ------------------------------------------------------------------------------------------
     def _check_folder(self) -> None:
         root = self.root
-        if root.is_symlink() or not root.is_dir():
+        if fsutil.is_link(root) or not root.is_dir():
             raise Stopped(MISSING, "The library folder is not there. Is its drive connected?")
         # First of all, what a killed sync left half done: a photo it had put aside and not yet replaced is
         # back in its place before anything asks whether the library is empty or what is missing from it.
@@ -977,8 +1009,71 @@ class Engine:
                 state.add_found(item, content)
         finally:
             state.__exit__(None, None, None)
+        self._keep_names_on_storage()
         if state.is_unknown(""):
             raise Stopped(MISSING, "The library folder cannot be read.")
+
+    def _keep_names_on_storage(self) -> None:
+        """Windows only. A path the storage has that Windows cannot hold as it is (a reserved name, a character
+        it never allows, a trailing dot or space), or that differs only by case from another one, stays on the
+        storage: it is marked as a problem of the look, like a folder that could not be read. Such a path is
+        then "unknown": nothing is brought down, moved or removed for it here or on the storage, and its absence
+        here is never a deletion (``_decide`` leaves unknown paths alone before it looks at anything else).
+        Of two paths that differ only by case the one this device already has is kept (else the first in name
+        order); a folder counts like a file, so everything inside the other spelling stays on the storage.
+        Marked again at every look, because the look starts by forgetting its problems."""
+        self.summary.stays = []
+        if not fsutil.WINDOWS:
+            return
+        state = self.state
+        with state:
+            last = ""
+            for path in state.remote_live_paths():
+                found = winnames.unsafe_part(path)
+                if found is None:
+                    continue
+                prefix, reason = found
+                if prefix != last:
+                    # (marked as a folder in any case: whatever lies inside it stays on the storage too)
+                    state.add_problem(scan.Problem(prefix, f"{scan.WINDOWS_NAME}:{reason}", True))
+                    last = prefix
+            groups = state.remote_case_groups(lambda path: winnames.unsafe_part(path) is not None)
+            # Top down (a folder is decided before what is inside it), and photos before their settings files.
+            groups.sort(key=lambda g: (g[0][0].count("/"), any(is_settings(p) for p, _d in g)))
+            marked: list[str] = []
+            marked_photos: list[str] = []
+
+            def inside(path: str) -> bool:
+                return any(path == m or path.startswith(m + "/") for m in marked)
+
+            def photo_here(path: str) -> bool:  # a settings file whose photo is the spelling that is kept
+                photo = _photo_of(path)
+                return not inside(photo) and any(r.kind != GONE for r in state.current(photo))
+
+            for group in groups:
+                group = [item for item in group if not inside(item[0])]  # (already stays with its folder)
+                if len(group) < 2:
+                    continue
+                have = [item for item in group if state.disk(item[0]) is not None or state.base(item[0]) is not None]
+                follow = [item for item in group if is_settings(item[0]) and photo_here(item[0])]
+                keep = (follow or have or group)[0][0]  # (the groups come sorted)
+                for path, is_dir in group:
+                    if path != keep:
+                        state.add_problem(scan.Problem(path, f"{scan.WINDOWS_CASE}:{keep}", is_dir))
+                        marked.append(path)
+                        if not is_dir and not is_settings(path):
+                            marked_photos.append(path)
+            for photo in marked_photos:  # the settings of a photo that stays on the storage stay with it
+                path = _settings_path(photo)
+                if not inside(path) and any(r.kind != GONE for r in state.current(path)):
+                    state.add_problem(scan.Problem(path, f"{scan.WINDOWS_CASE}:{photo}", False))
+                    marked.append(path)
+        self.summary.stays = [(path, scan.why_stays(path, code)) for path, code in state.stays_on_storage()]
+
+    def stays_on_storage(self) -> list[tuple[str, str]]:
+        """(path, reason) of what the last look left on the storage because this system cannot hold it. Empty
+        on every system but Windows."""
+        return [(path, scan.why_stays(path, code)) for path, code in self.state.stays_on_storage()]
 
     def _read_disk(self, disk: Disk) -> Disk:
         """Fingerprint a file the walk only looked at."""
@@ -1145,6 +1240,8 @@ class Engine:
                         and target.hash == old.hash
                         and state.disk(elsewhere) is None
                         and state.base(elsewhere) is None
+                        # (a name Windows cannot hold stays on the storage: the file is never put there)
+                        and not (fsutil.WINDOWS and state.is_unknown(elsewhere))
                     ):
                         # Moved here to one place and on another device to another: the owner says which.
                         taken.update((old.path, path, elsewhere))
@@ -1810,7 +1907,7 @@ class Engine:
         current = self.root
         for part in local.split("/")[:-1]:
             current = current / part
-            if current.is_symlink():
+            if fsutil.is_link(current):
                 raise _Left("link")
         return self.root / local
 
@@ -1893,7 +1990,7 @@ class Engine:
         belong to the library it left. Sent on, they would land on whatever photo of the new library has the same
         path, so they go to the holding folder instead (30 days, like everything a sync sets aside). A settings
         file whose photo is here stays with it."""
-        for current, dirs, files in os.walk(self.root):
+        for current, dirs, files in fsutil.walk(self.root):
             here = Path(current)
             dirs[:] = [d for d in dirs if d == legacy.SIDECAR_DIR or not d.startswith(".")]
             if here.name != legacy.SIDECAR_DIR or here == self.root:
@@ -1905,7 +2002,7 @@ class Engine:
                 if os.path.lexists(here.parent / name[: -len(".json")]):
                     continue
                 local = (here / name).relative_to(self.root).as_posix()
-                os.rename(here / name, self._held_name(local))
+                fsutil.rename(here / name, self._held_name(local))
 
     def _hold(self, path: str, target: Path, seen: Disk) -> None:
         """Move this device's file into the holding folder: the file the plan looked at (``seen``), checked
@@ -1913,7 +2010,7 @@ class Engine:
         with self._no_save(path):
             before = self._look_again(target, seen)
             kept = self._held_name(self._local_of(path))
-            os.rename(target, kept)
+            fsutil.rename(target, kept)
             if not _same_file(kept, before, by_identity=False):
                 noreplace.move_new(kept, target)  # (a name taken again meanwhile: it stays held, nothing is lost)
                 raise _Left("changed")
@@ -1987,7 +2084,7 @@ class Engine:
         except FileExistsError:
             raise _Left("a file appeared there") from None
         except OSError as exc:
-            if exc.errno not in _NO_LINKS or os.path.lexists(target):
+            if not _no_hard_links(exc) or os.path.lexists(target):
                 raise _Left("a file appeared there") from None
             if not noreplace.move_new(temp, target):
                 raise _Left("a file appeared there")
@@ -2017,7 +2114,7 @@ class Engine:
             }
             seq = self.state.note("place", path, data)
             try:
-                os.rename(target, kept)
+                fsutil.rename(target, kept)
             except OSError:
                 self.state.done(seq)
                 raise
@@ -2065,14 +2162,14 @@ class Engine:
         return Base(
             path, FILE, entry, content_hash, info.st_size, info.st_size, info.st_mtime_ns,
             scan.is_racy(info.st_mtime_ns, self._now_ns()), "" if local == path else local, content,
-            info.st_ctime_ns,
+            scan.change_time(info),
         )  # fmt: skip
 
     def _refresh_disk(self, path: str, target: Path, content_hash: str) -> None:
         info = os.lstat(target)
         local = target.relative_to(self.root).as_posix()
         self.state.add_found(
-            scan.Found(path, False, info.st_size, info.st_mtime_ns, local, info.st_ctime_ns), content_hash
+            scan.Found(path, False, info.st_size, info.st_mtime_ns, local, scan.change_time(info)), content_hash
         )
 
     # -- bringing down ----------------------------------------------------------------------------
@@ -2216,7 +2313,7 @@ class Engine:
             # both for one name: the new name already leads to the file itself. One rename, nothing in its way.
             if not os.path.samestat(os.lstat(source), os.lstat(target)):
                 raise _Left("a file with that name is in the way")
-            os.rename(source, target)
+            fsutil.rename(source, target)
         else:
             _rename_free(source, target)
         with state:
@@ -2248,12 +2345,12 @@ class Engine:
             self.state.drop_disk(path)
             return
         try:
-            os.rmdir(target)
+            fsutil.remove_dir(target)
         except OSError:
             if not self._hold_junk(target):
                 return  # it still holds something: it stays, and is looked at again next time
             try:
-                os.rmdir(target)
+                fsutil.remove_dir(target)
             except OSError:
                 return
         self.state.drop_base(path)
@@ -2269,7 +2366,7 @@ class Engine:
         if not entries or not all(e.is_file(follow_symlinks=False) and neversync.is_junk(e.name) for e in entries):
             return False
         for entry in entries:
-            os.rename(entry.path, self._held_name(Path(entry.path).relative_to(self.root).as_posix()))
+            fsutil.rename(entry.path, self._held_name(Path(entry.path).relative_to(self.root).as_posix()))
         return True
 
     def _do_agree(self, path: str, _other: str) -> None:
@@ -2798,7 +2895,7 @@ class Engine:
         from . import derivatives
 
         disk, source = self._still(path)
-        if disk.hash != content or source.is_symlink():
+        if disk.hash != content or fsutil.is_link(source):
             return None
         data = self._viewer_settings(path)
         wanted = derivatives.names(source, content, data)
@@ -3159,22 +3256,22 @@ class Engine:
         index = {path: h for path, h in shown.items() if self._local_preview(h).is_file()}
         self.previews_dir.mkdir(parents=True, exist_ok=True)
         temp = self.previews_dir / f"{PREVIEW_INDEX}.{secrets.token_hex(4)}{neversync.PART_SUFFIX}"
-        temp.write_text(json.dumps(index, ensure_ascii=False, sort_keys=True), encoding="utf-8")
-        os.replace(temp, self.previews_dir / PREVIEW_INDEX)
+        temp.write_bytes(json.dumps(index, ensure_ascii=False, sort_keys=True).encode("utf-8"))
+        fsutil.replace(temp, self.previews_dir / PREVIEW_INDEX)
 
     def _prune_previews(self, needed: set[str]) -> None:
         """Remove only this app's local preview copies and unfinished downloads."""
         assert self.previews_dir is not None
         if self.previews_dir.is_dir():
             for sub in self.previews_dir.iterdir():
-                if not sub.is_dir() or sub.is_symlink():
+                if not sub.is_dir() or fsutil.is_link(sub):
                     continue
                 for item in sub.iterdir():
                     name = item.name
                     if name.endswith(".png") and layout.is_hash(name[:-4]) and name[:-4] not in needed:
-                        item.unlink(missing_ok=True)
+                        _forget(item)
                     elif name.endswith(neversync.PART_SUFFIX):
-                        item.unlink(missing_ok=True)
+                        _forget(item)
 
     # Thumbnails with edits (#4) ----------------------------------------------------------------
     def _settings_of(self, path: str) -> bytes | None:
@@ -3289,17 +3386,17 @@ class Engine:
         if not folder.is_dir():
             return
         for sub in folder.iterdir():
-            if not sub.is_dir() or sub.is_symlink():
+            if not sub.is_dir() or fsutil.is_link(sub):
                 continue
             for item in sub.iterdir():
                 name = item.name
                 if name.endswith(neversync.PART_SUFFIX):
-                    item.unlink(missing_ok=True)
+                    _forget(item)
                 elif name.endswith(".jpg"):
                     stem = name[: -len(".jpg")]
                     key = stem if "." in stem else stem + "."
                     if key not in needed:
-                        item.unlink(missing_ok=True)
+                        _forget(item)
 
     def _fetch_small(self, path: str, target: Path) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -3308,9 +3405,9 @@ class Engine:
             with open(temp, "xb") as out:
                 for piece in self.eng.read(path):
                     out.write(piece)
-            os.replace(temp, target)
+            fsutil.replace(temp, target)
         finally:
-            temp.unlink(missing_ok=True)
+            _forget(temp)
 
     def _bring_one(self, content: str) -> None:
         target = self._local_preview(content)
@@ -3320,10 +3417,10 @@ class Engine:
             with open(temp, "xb") as out:
                 for piece in self.eng.read(layout.preview_file(content)):
                     out.write(piece)
-            os.replace(temp, target)
+            fsutil.replace(temp, target)
             self.summary.previews_fetched += 1
         finally:
-            temp.unlink(missing_ok=True)
+            _forget(temp)
 
     def shown_from_previews(self) -> dict[str, str]:
         """What the last sync left for the screens: library path -> the preview file of every photo this device
@@ -3351,12 +3448,14 @@ class Engine:
             one = rec.agreed(state.current(path))
             if one is None or one.kind != FILE:
                 raise StorageError("This photo is not on the storage as one file.")
+            if fsutil.WINDOWS and (winnames.unsafe_reason(path) or state.is_kept_on_storage(path)):
+                raise StorageError("Windows cannot keep a file with this name, so it stays on the storage.")
             if expect and one.hash != expect:
                 raise StorageError("This photo was changed on another device. Try again after the next sync.")
             dest = Path(dest)
             keeping = dest.is_relative_to(self.root)
             if keeping:
-                if dest != self.root / path or ".." in dest.parts or self.root.is_symlink():
+                if dest != self.root / path or ".." in dest.parts or fsutil.is_link(self.root):
                     raise StorageError("Invalid library destination.")
                 noreplace.make_folders(self.root, dest.parent.relative_to(self.root))
             else:
@@ -3405,7 +3504,7 @@ class Engine:
             except _Left as why:
                 raise StorageError("A file is already there.") from why
             finally:
-                temp.unlink(missing_ok=True)
+                _forget(temp)
             return dest
 
     # ------------------------------------------------------------------------------------------
@@ -3630,7 +3729,7 @@ def _as_seen(info: os.stat_result, disk: Disk) -> bool:
     return (
         info.st_size == disk.size
         and info.st_mtime_ns == disk.mtime_ns
-        and scan.same_change(disk.ctime_ns, info.st_ctime_ns)
+        and scan.same_change(disk.ctime_ns, scan.change_time(info))  # Windows: no usable change time
     )
 
 
@@ -3661,12 +3760,20 @@ def _rename_free(source: Path, target: Path) -> None:
     except FileExistsError:
         raise _Left("a file appeared there") from None
     except OSError as exc:
-        if exc.errno not in _NO_LINKS or os.path.lexists(target):
+        if not _no_hard_links(exc) or os.path.lexists(target):
             raise _Left("a file appeared there") from None
         if not noreplace.move_new(source, target):
             raise _Left("a file appeared there")
         return
-    os.unlink(source)  # the same file under its old name; its content stays at the new one
+    fsutil.remove_file(source)  # the same file under its old name; its content stays at the new one
+
+
+def _forget(path) -> None:
+    """Remove a file of this app's own, when it is there (what ``Path.unlink(missing_ok=True)`` does)."""
+    try:
+        fsutil.remove_file(path)
+    except FileNotFoundError:
+        pass
 
 
 def _stopped():
@@ -3678,7 +3785,7 @@ def _unlink(path: Path) -> None:
     """Remove one of this app's own unfinished files (``*.fotothiki-part``), nothing else."""
     if path.name.endswith(neversync.PART_SUFFIX):
         try:
-            os.unlink(path)
+            fsutil.remove_file(path)
         except OSError:
             pass
 

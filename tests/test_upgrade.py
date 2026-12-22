@@ -36,6 +36,10 @@ ADDRESS = "https://gallery.example.test"
 
 is_root = hasattr(os, "geteuid") and os.geteuid() == 0
 
+# No LR Light version ever ran on Windows, so legacy.disabled() is always True there and nothing is converted.
+no_conversion_on_windows = pytest.mark.skipif(
+    sys.platform == "win32", reason="There is nothing to convert on Windows: no LR Light version ever ran there")
+
 
 # ---------------------------------------------------------------------------
 # Building an old-format profile and library by hand
@@ -166,6 +170,7 @@ def defaults(old_profile, monkeypatch):
 # ---------------------------------------------------------------------------
 # Settings and cache folders
 # ---------------------------------------------------------------------------
+@no_conversion_on_windows
 def test_settings_and_cache_are_found_under_the_new_names(defaults):
     p = defaults
     assert paths.config_dir() == p.new_config and paths.cache_dir() == p.new_cache
@@ -188,12 +193,14 @@ def test_settings_and_cache_are_found_under_the_new_names(defaults):
     assert sync.pair(sync_config.PAIR_REMOTE).first_done and sync.remote.host == "mac.example.test"
 
 
+@no_conversion_on_windows
 def test_gallery_key_falls_back_to_the_unscoped_one_through_the_moved_file(defaults):
     (defaults.config / "secrets.json").write_text(json.dumps({"gallery-upload-key": "oldkey"}))
     assert galleries.get_key(ADDRESS) == "oldkey"
     assert galleries.get_key("https://other.example.test") == ""
 
 
+@no_conversion_on_windows
 def test_both_folders_with_content_merge_what_is_missing_and_the_new_one_wins(defaults):
     write(defaults.new_config / "galleries.json", json.dumps({"address": "https://new.example.test"}))
     assert paths.config_dir() == defaults.new_config
@@ -205,6 +212,7 @@ def test_both_folders_with_content_merge_what_is_missing_and_the_new_one_wins(de
     assert galleries.get_key(ADDRESS) == "scoped"
 
 
+@no_conversion_on_windows
 def test_a_stray_new_cache_folder_does_not_hide_the_old_thumbnails(defaults):
     write(defaults.new_cache / "stray.tmp", b"x")
     assert paths.cache_dir() == defaults.new_cache
@@ -212,6 +220,7 @@ def test_a_stray_new_cache_folder_does_not_hide_the_old_thumbnails(defaults):
     assert (defaults.new_cache / "stray.tmp").exists() and not defaults.cache.exists()
 
 
+@no_conversion_on_windows
 def test_the_unison_state_folders_merge_one_level_down(tmp_path):
     home = tmp_path / "home"
     write(home / ".lrlight-sync" / "unison" / "arOLD", b"old archive")
@@ -235,12 +244,14 @@ def test_the_test_session_never_resolves_a_real_user_location():
     assert U.state_dir() != Path.home() / U.STATE_SUBDIR
 
 
+@no_conversion_on_windows
 def test_an_empty_new_folder_is_replaced(defaults):
     defaults.new_config.mkdir(parents=True)
     paths.config_dir()
     assert not defaults.config.exists() and (defaults.new_config / "galleries.json").exists()
 
 
+@no_conversion_on_windows
 def test_the_conversion_happens_once_per_process(defaults):
     paths.config_dir()
     shutil.copytree(defaults.new_config, defaults.config)  # the old folder "comes back"
@@ -267,6 +278,7 @@ def test_kill_switch_and_override_variables_prevent_the_conversion(defaults, mon
     assert not (defaults.new_config / "galleries.json").exists()
 
 
+@no_conversion_on_windows
 def test_the_kill_switch_value_zero_does_not_disable(monkeypatch):
     monkeypatch.setenv("FOTOTHIKI_NO_MIGRATE", "0")
     assert not legacy.disabled()
@@ -274,6 +286,7 @@ def test_the_kill_switch_value_zero_does_not_disable(monkeypatch):
     assert legacy.disabled()
 
 
+@no_conversion_on_windows
 def test_linux_qt_settings_file_is_renamed_inside_the_moved_folder(tmp_path):
     old, new = tmp_path / "config" / "lrlight", tmp_path / "config" / "fotothiki"
     write(old / "lrlight.conf", "[view]\nsize=5\n")
@@ -282,6 +295,7 @@ def test_linux_qt_settings_file_is_renamed_inside_the_moved_folder(tmp_path):
     assert (new / "fotothiki.conf").read_text() == "[view]\nsize=5\n" and not (new / "lrlight.conf").exists()
 
 
+@no_conversion_on_windows
 def test_the_real_default_resolvers_stay_under_home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
@@ -298,6 +312,7 @@ def ini(path: Path) -> QSettings:
     return QSettings(str(path), QSettings.Format.IniFormat)
 
 
+@no_conversion_on_windows
 def test_qsettings_values_are_copied_once_and_the_old_ones_stay(old_profile, tmp_path):
     new = ini(tmp_path / "new.ini")
     assert legacy.migrate_qsettings(new, ini(old_profile.ini)) == 3
@@ -322,6 +337,7 @@ def test_qsettings_kill_switch_and_nothing_to_copy(old_profile, tmp_path, monkey
     assert not ini(tmp_path / "n.ini").allKeys()
 
 
+@no_conversion_on_windows
 def test_app_state_started_on_the_copied_settings_has_the_mapped_folder_and_favourite(qapp, old_profile, tmp_path):
     legacy.migrate_qsettings(ini(tmp_path / "new.ini"), ini(old_profile.ini))
     state = AppState(ini(tmp_path / "new.ini"), drives=VolumeMonitor(lambda: [], watch=False))
@@ -362,6 +378,7 @@ def secret_service(monkeypatch):
     return store
 
 
+@no_conversion_on_windows
 def test_a_secret_saved_under_the_old_service_is_found_copied_and_kept(secret_service):
     assert secrets.get_secret("repository-password") == "hunter2"
     assert secret_service.entries[("fotothiki", "repository-password")] == "hunter2"  # best-effort copy
@@ -375,12 +392,14 @@ def test_a_new_entry_wins_over_the_old_one(secret_service):
     assert not any(c[1].get("service") == "lrlight" for c in secret_service.calls)
 
 
+@no_conversion_on_windows
 def test_the_gallery_key_reaches_the_unscoped_old_one_through_the_old_service(secret_service, tmp_path):
     galleries.save_config(galleries.GalleryConfig(address=ADDRESS))
     assert galleries.get_key(ADDRESS) == "oldkey"
     assert galleries.get_key("https://other.example.test") == ""
 
 
+@no_conversion_on_windows
 def test_the_old_service_is_not_asked_with_the_kill_switch_and_a_failed_copy_still_returns(secret_service, monkeypatch):
     monkeypatch.setenv("FOTOTHIKI_NO_MIGRATE", "1")
     assert secrets.get_secret("repository-password") is None
@@ -397,12 +416,14 @@ def test_the_old_service_is_not_asked_with_the_kill_switch_and_a_failed_copy_sti
     assert ("fotothiki", "repository-password") not in secret_service.entries
 
 
+@no_conversion_on_windows
 def test_deleting_a_secret_does_not_let_the_old_copy_come_back(secret_service):
     assert secrets.get_secret("repository-password") == "hunter2"
     secrets.delete_secret("repository-password")
     assert secrets.get_secret("repository-password") is None
 
 
+@no_conversion_on_windows
 def test_keychain_lookup_under_the_old_service(monkeypatch):
     sent = []
 
@@ -425,6 +446,7 @@ def test_keychain_lookup_under_the_old_service(monkeypatch):
 # ---------------------------------------------------------------------------
 # A library: the sidecar folders and the holding folder
 # ---------------------------------------------------------------------------
+@no_conversion_on_windows
 def test_the_whole_library_is_converted_and_nothing_is_lost(old_profile):
     lib, photos = old_profile.library, old_profile.photos
     blobs, files = sidecar_blobs(lib), photo_bytes(lib)
@@ -440,6 +462,7 @@ def test_the_whole_library_is_converted_and_nothing_is_lost(old_profile):
     assert (lib / ".fotothiki-held" / batch.name / "x" / "old.ARW").read_bytes() == b"held photo"
 
 
+@no_conversion_on_windows
 def test_a_second_run_changes_nothing(old_profile):
     legacy.migrate_library(old_profile.library)
     before = tree(old_profile.library)
@@ -449,6 +472,7 @@ def test_a_second_run_changes_nothing(old_profile):
     assert tree(old_profile.library) == before and sidecar_blobs(old_profile.library) == blobs
 
 
+@no_conversion_on_windows
 def test_a_folder_is_converted_the_first_time_its_sidecar_is_used(old_profile):
     photos = old_profile.photos
     assert sidecar.load_edits(photos["c"]) == EDITS  # no migrate_library call at all
@@ -459,6 +483,7 @@ def test_a_folder_is_converted_the_first_time_its_sidecar_is_used(old_profile):
     assert sidecar.load_tags(photos["b"]) == ["new"] and sidecar.load_edits(photos["a"]) == EDITS
 
 
+@no_conversion_on_windows
 def test_the_tag_record_finds_tags_in_old_folders(old_profile, tmp_path):
     index = tagindex.TagIndex(tmp_path / "tags.sqlite")
     assert tagindex.refresh(index, [old_profile.library])
@@ -467,6 +492,7 @@ def test_the_tag_record_finds_tags_in_old_folders(old_profile, tmp_path):
     assert not outside_held(old_profile.library, ".lrlight")
 
 
+@no_conversion_on_windows
 def test_a_held_file_restored_from_an_old_batch_goes_back_into_the_new_sidecar_folder(old_profile):
     lib = old_profile.library
     result = held.restore(lib, "2026-01-01_120000", "x/.lrlight/old.ARW.json")
@@ -474,12 +500,14 @@ def test_a_held_file_restored_from_an_old_batch_goes_back_into_the_new_sidecar_f
     assert not (lib / "x" / ".lrlight").exists()
 
 
+@no_conversion_on_windows
 def test_held_operations_convert_the_holding_folder_first(old_profile):
     lib = old_profile.library
     assert held.stats(lib) == (2, len(b"held photo") + 2)
     assert (lib / ".fotothiki-held").is_dir() and not (lib / ".lrlight-held").exists()
 
 
+@no_conversion_on_windows
 def test_when_both_exist_missing_files_move_identical_ones_go_and_different_ones_stay(tmp_path):
     folder = tmp_path / "Trip"
     photo = write(folder / "p.ARW", b"photo")
@@ -502,6 +530,7 @@ def test_when_both_exist_missing_files_move_identical_ones_go_and_different_ones
     assert legacy.has_leftovers(folder)
 
 
+@no_conversion_on_windows
 def test_the_holding_folders_merge_without_overwriting(tmp_path):
     write(tmp_path / ".lrlight-held" / "2026-01-01_120000" / "a", b"old batch")
     write(tmp_path / ".lrlight-held" / "2026-02-02_120000" / "b", b"clash old")
@@ -513,6 +542,7 @@ def test_the_holding_folders_merge_without_overwriting(tmp_path):
     assert (tmp_path / ".lrlight-held" / "2026-02-02_120000" / "b").read_bytes() == b"clash old"
 
 
+@no_conversion_on_windows
 @pytest.mark.skipif(is_root or sys.platform == "win32", reason="permissions do not stop root")
 def test_a_read_only_folder_still_shows_its_edits_through_the_read_fallback(tmp_path):
     folder = tmp_path / "card"
@@ -532,6 +562,7 @@ def test_a_read_only_folder_still_shows_its_edits_through_the_read_fallback(tmp_
         os.chmod(folder, 0o755)
 
 
+@no_conversion_on_windows
 def test_a_symlinked_sidecar_folder_is_not_followed_or_renamed(tmp_path):
     elsewhere = tmp_path / "elsewhere"
     write(elsewhere / "x.json", b"{}")
@@ -547,6 +578,7 @@ def test_a_symlinked_sidecar_folder_is_not_followed_or_renamed(tmp_path):
     assert (folder / ".lrlight").is_symlink()
 
 
+@no_conversion_on_windows
 def test_the_walk_does_not_follow_links_to_other_folders_or_enter_holding_folders(tmp_path):
     outside = tmp_path / "outside"
     legacy_sidecar(write(outside / "o.ARW", b"o"), EDITS)
@@ -568,6 +600,7 @@ def test_the_kill_switch_stops_every_library_conversion(old_profile, monkeypatch
     assert tree(old_profile.library) == before
 
 
+@no_conversion_on_windows
 def test_two_conversions_of_one_library_at_once_wait_for_each_other(old_profile):
     reports = []
     threads = [threading.Thread(target=lambda: reports.append(legacy.migrate_library(old_profile.library)))
@@ -580,11 +613,13 @@ def test_two_conversions_of_one_library_at_once_wait_for_each_other(old_profile)
     assert_edits_load(old_profile.photos)
 
 
+@no_conversion_on_windows
 def test_a_cancelled_walk_stops(old_profile):
     report = legacy.migrate_library(old_profile.library, cancelled=lambda: True)
     assert report.cancelled and report.folders == 0
 
 
+@no_conversion_on_windows
 def test_app_state_converts_connected_mapped_folders_in_the_background(qapp, old_profile, tmp_path):
     settings = ini(tmp_path / "s.ini")
     settings.setValue("library/root_refs", json.dumps([{"path": str(old_profile.library)}]))
@@ -595,6 +630,7 @@ def test_app_state_converts_connected_mapped_folders_in_the_background(qapp, old
     assert_edits_load(old_profile.photos)
 
 
+@no_conversion_on_windows
 def test_a_backup_run_converts_the_folder_before_restic_looks_at_it(qapp, old_profile, monkeypatch):
     seen = {}
 
@@ -678,6 +714,7 @@ def test_unison_ignores_the_old_names_as_well_as_the_new_ones():
         assert f"ignore = Name {name}" in profile
 
 
+@no_conversion_on_windows
 def test_the_unison_state_folder_is_renamed_when_the_new_one_is_missing(tmp_path, monkeypatch):
     home = tmp_path / "home"
     write(home / ".lrlight-sync" / "unison" / "arabc123", b"archive")
@@ -712,6 +749,7 @@ def run_sh(script: str, **env) -> str:
     return proc.stdout
 
 
+@no_conversion_on_windows
 def test_the_remote_script_converts_the_other_computers_library_without_overwriting(tmp_path):
     home = tmp_path / "remote home"
     root = home / "My Pictures" / "Lib rary"
@@ -738,6 +776,7 @@ def test_the_remote_script_converts_the_other_computers_library_without_overwrit
     assert tree(home) == before
 
 
+@no_conversion_on_windows
 def test_the_remote_script_uses_home_when_no_home_is_known_and_keeps_an_existing_new_state_folder(tmp_path):
     home = tmp_path / "h"
     write(home / ".lrlight-sync" / "x", b"1")
@@ -750,10 +789,12 @@ def test_the_remote_script_uses_home_when_no_home_is_known_and_keeps_an_existing
     assert (home / ".fotothiki-sync" / "x").exists()
 
 
+@no_conversion_on_windows
 def test_the_remote_script_does_nothing_for_a_missing_root(tmp_path):
     assert run_sh(legacy.remote_script(str(tmp_path / "nope"), str(tmp_path))) == ""
 
 
+@no_conversion_on_windows
 def test_remote_preparation_runs_the_conversion_before_the_holding_folder_is_made(tmp_path, monkeypatch):
     """_prepare asks the other computer to convert its folders, then makes its holding folder, in that order."""
     scripts = []
@@ -780,6 +821,7 @@ def test_remote_preparation_runs_the_conversion_before_the_holding_folder_is_mad
 # ---------------------------------------------------------------------------
 # The other computer's scan: its cache under the new or the old folder name
 # ---------------------------------------------------------------------------
+@no_conversion_on_windows
 @pytest.mark.parametrize("folder, expected", [("lrlight", "lrlight"), ("fotothiki", "fotothiki")])
 def test_the_other_scan_looks_in_the_new_cache_folder_first_then_the_old(tmp_path, folder, expected):
     home = tmp_path / "rh"
@@ -814,6 +856,7 @@ def _rename_all(root: Path, old: str, new: str) -> int:
     return n
 
 
+@no_conversion_on_windows
 @real
 def test_a_pair_synchronised_by_the_old_version_is_not_a_first_sync_for_the_new_one(tmp_path, monkeypatch):
     home = tmp_path / "home"
@@ -866,6 +909,7 @@ def test_a_pair_synchronised_by_the_old_version_is_not_a_first_sync_for_the_new_
     assert U.preview(pair).items == []
 
 
+@no_conversion_on_windows
 @real
 def test_an_old_pair_where_only_one_side_was_converted_by_hand_still_matches(tmp_path, monkeypatch):
     """The other computer's folders were converted by the remote script, this one by migrate_library."""
@@ -917,6 +961,7 @@ class _FallbackSettings:
         pass
 
 
+@no_conversion_on_windows
 def test_qsettings_are_copied_when_the_system_adds_its_own_keys():
     old, new = _FallbackSettings({"library/last_folder": "/photos", "ui/width": 335}), _FallbackSettings({})
     assert legacy.migrate_qsettings(new, old) == 2

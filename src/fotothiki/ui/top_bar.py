@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QSize, Qt, Signal
@@ -80,7 +81,7 @@ class TopBar(QFrame):
         self.export_button.setIconSize(QSize(theme.ICON_PX - 2, theme.ICON_PX - 2))
         self.export_button.setFixedHeight(theme.CONTROL_H)
         self.export_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.export_button.setToolTip("Export photos (Ctrl/Cmd+Shift+E)")
+        self.export_button.setToolTip("Export photos (Ctrl+Shift+E)" if sys.platform == "win32" else "Export photos (Ctrl/Cmd+Shift+E)")
         self.export_button.setEnabled(False)
         self.export_button.clicked.connect(self.exportRequested)
         self.share_button = QPushButton(icon("link", theme.TEXT), "Share")

@@ -495,6 +495,7 @@ class SyncPage(QWidget):
         self.pairs_card, self._pairs_box = self._card()
         box.addWidget(self.pairs_card)
         self.versions_label = role_label("", "faint")
+        self.versions_label.setWordWrap(bool(fmt.start_note()))  # Windows: a second line
         self.versions_label.setContentsMargins(2, 2, 2, 0)
         box.addWidget(self.versions_label)
         return main
@@ -855,7 +856,8 @@ class SyncPage(QWidget):
             self._locations_box.addWidget(row)
             self.location_rows.append(row)
         status = sync.remote_status
-        self.versions_label.setText(fmt.versions_line(sync.unison_version, status, other))
+        self.versions_label.setText("\n".join(t for t in (fmt.versions_line(sync.unison_version, status, other),
+                                                          fmt.start_note()) if t))
         self.versions_label.setVisible(bool(self.versions_label.text()))
 
     def _location_row(self, loc: Location, other: str) -> LocationRow:

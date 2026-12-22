@@ -1,3 +1,5 @@
+from link_support import link_dir
+
 from fotothiki.core import library
 
 
@@ -36,7 +38,7 @@ def test_recursive_scan_does_not_reenter_the_same_folder_through_links(tmp_path,
     child.mkdir()
     (child / "a.jpg").touch()
     for name in ("back", "again"):
-        (child / name).symlink_to(tmp_path, target_is_directory=True)
+        link_dir(child / name, tmp_path)
     real = library.os.scandir
     visits = []
 

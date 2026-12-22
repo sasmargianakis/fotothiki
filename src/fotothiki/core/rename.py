@@ -22,6 +22,7 @@ from pathlib import Path
 from .folders import BAD_CHARS
 from .move import EDITED_SUFFIX, Step, _renamed, base_name, partners, publish_new
 from .sidecar import sidecar_path
+from . import fsutil
 
 TMP_SUFFIX = ".fotothiki-rename"
 
@@ -119,11 +120,11 @@ def _rename_one(source: Path, target: Path) -> None:
         while os.path.lexists(temp):
             n += 1
             temp = source.with_name(f"{source.name}{TMP_SUFFIX}{n}")
-        os.rename(source, temp)
+        fsutil.rename(source, temp)
         try:
             publish_new(temp, target)
         except BaseException:
-            os.rename(temp, source)
+            fsutil.rename(temp, source)
             raise
         return
     publish_new(source, target)  # not a rename: one that appeared since the check above is never replaced

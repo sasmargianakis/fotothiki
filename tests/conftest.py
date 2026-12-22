@@ -15,6 +15,11 @@ os.environ["FOTOTHIKI_SETTINGS_FILE"] = os.path.join(_SESSION_DIR, "settings.ini
 os.environ["FOTOTHIKI_SECRETS_FILE"] = os.path.join(_SESSION_DIR, "secrets.json")
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if os.name == "nt":
+    # The offscreen platform finds no fonts by itself on Windows, and a test that calls main() must not
+    # hand over to (or be refused by) a Fotothiki that is really running on this computer.
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
+    os.environ["FOTOTHIKI_ALLOW_SECOND"] = "1"
 
 import pytest  # noqa: E402
 from PySide6.QtCore import QSettings  # noqa: E402

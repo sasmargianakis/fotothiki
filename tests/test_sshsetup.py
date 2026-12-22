@@ -2,14 +2,19 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
+from fake_exe import fake_program
 from fotothiki.core import sshsetup
 from fotothiki.core.sshsetup import SshError, SshTarget
 
 needs_keygen = pytest.mark.skipif(shutil.which("ssh-keygen") is None, reason="ssh-keygen not installed")
+# Windows never runs the sftp program (its password helper is a shell script): the in-process client does that work,
+# see test_sshsetup_paramiko.py. The fake ssh-keyscan has a Windows form (an .exe) and runs there too.
+posix_tools = pytest.mark.skipif(sys.platform == "win32", reason="Windows never runs sftp: paramiko does that work")
 
 
 @pytest.fixture
@@ -24,7 +29,8 @@ def target(tmp_path):
 def test_ssh_dir_is_private(tmp_path):
     path = sshsetup.ssh_dir()
     assert path == tmp_path / "config" / "ssh"
-    assert stat.S_IMODE(path.stat().st_mode) == 0o700
+    if sys.platform != "win32":  # Windows has no permission bits
+        assert stat.S_IMODE(path.stat().st_mode) == 0o700
 
 
 def test_target_defaults(tmp_path):
@@ -36,10 +42,11 @@ def test_target_defaults(tmp_path):
 
 def test_ssh_options_exact(target):
     opts = sshsetup.ssh_options(target)
+    key, known = sshsetup._ssh_path(target.key_file), sshsetup._ssh_path(target.known_hosts)
     assert opts == [
-        "-i", str(target.key_file),
+        "-i", key,
         "-o", "IdentitiesOnly=yes",
-        "-o", f'UserKnownHostsFile="{target.known_hosts}"',
+        "-o", f'UserKnownHostsFile="{known}"',
         "-o", "StrictHostKeyChecking=yes",
         "-o", "BatchMode=yes",
         "-o", "ConnectTimeout=20",
@@ -56,7 +63,7 @@ def test_sftp_command_password_puts_batchmode_before_b(target):
     assert cmd.index("BatchMode=no") < cmd.index("-b")
     assert cmd[cmd.index("-b") + 1] == "-"
     for opt in ("PreferredAuthentications=password", "PubkeyAuthentication=no", "NumberOfPasswordPrompts=1",
-                "StrictHostKeyChecking=yes", f'UserKnownHostsFile="{target.known_hosts}"'):
+                "StrictHostKeyChecking=yes", f'UserKnownHostsFile="{sshsetup._ssh_path(target.known_hosts)}"'):
         assert opt in cmd
     assert "BatchMode=yes" not in cmd
     assert cmd[cmd.index("-P") + 1] == "23"
@@ -66,7 +73,7 @@ def test_sftp_command_password_puts_batchmode_before_b(target):
 def test_sftp_command_key_login(target):
     cmd = sshsetup._sftp_command(target, password_login=False)
     assert cmd[:1] == ["sftp"]
-    assert cmd[cmd.index("-i") + 1] == str(target.key_file)
+    assert cmd[cmd.index("-i") + 1] == sshsetup._ssh_path(target.key_file)
     assert "BatchMode=yes" in cmd and "PubkeyAuthentication=no" not in cmd
     assert cmd[-5:] == ["-P", "23", "-b", "-", "u1@u1.example.test"]
 
@@ -88,6 +95,7 @@ def test_sftp_quoting():
     assert sshsetup._q('we"ird\\x') == '"we\\"ird\\\\x"'
 
 
+@posix_tools
 def test_askpass_helper_prints_env_value(tmp_path):
     helper = tmp_path / "askpass.sh"
     helper.write_text(sshsetup._askpass_script())
@@ -114,7 +122,8 @@ def test_explain_messages():
 def test_ensure_key_creates_and_is_idempotent(target):
     pub = sshsetup.ensure_key(target.key_file)
     assert pub.startswith("ssh-ed25519 ") and "fotothiki@" in pub
-    assert stat.S_IMODE(target.key_file.stat().st_mode) == 0o600
+    if sys.platform != "win32":  # Windows has no permission bits
+        assert stat.S_IMODE(target.key_file.stat().st_mode) == 0o600
     before = target.key_file.read_bytes()
     assert sshsetup.ensure_key(target.key_file) == pub
     assert target.key_file.read_bytes() == before
@@ -157,6 +166,7 @@ def fake_bin(tmp_path, monkeypatch):
     return log
 
 
+@posix_tools
 @needs_keygen
 def test_install_key_fresh_account(target, fake_bin):
     sshsetup.install_key(target, "s3cret pw")
@@ -175,6 +185,7 @@ def test_install_key_fresh_account(target, fake_bin):
     assert pub  # key was created on the way
 
 
+@posix_tools
 @needs_keygen
 def test_install_key_skips_second_run_when_present(target, fake_bin, monkeypatch):
     pub = sshsetup.ensure_key(target.key_file)
@@ -193,6 +204,7 @@ def test_install_key_skips_second_run_when_present(target, fake_bin, monkeypatch
     assert (fake_bin / "runs").read_text().count("run") == 1  # already there: nothing uploaded
 
 
+@posix_tools
 @needs_keygen
 def test_install_key_reports_auth_failure(target, fake_bin, monkeypatch):
     script = fake_bin.parent / "fakebin" / "sftp"
@@ -202,6 +214,7 @@ def test_install_key_reports_auth_failure(target, fake_bin, monkeypatch):
     assert "password" in err.value.message
 
 
+@posix_tools
 def test_connection_and_listing(target, fake_bin, monkeypatch):
     sshsetup.test_connection(target)
     assert sshsetup.remote_listing(target) == ["one", "two"]  # echo line dropped, paths trimmed
@@ -212,6 +225,7 @@ def test_connection_and_listing(target, fake_bin, monkeypatch):
         sshsetup.test_connection(target)
 
 
+@posix_tools
 def test_listing_missing_folder_is_empty(target, fake_bin):
     script = fake_bin.parent / "fakebin" / "sftp"
     script.write_text('#!/bin/sh\ncat >/dev/null\necho "Can\'t ls: \\"/x\\" not found" >&2\nexit 1\n')
@@ -219,21 +233,33 @@ def test_listing_missing_folder_is_empty(target, fake_bin):
 
 
 def _fake_scan(tmp_path, monkeypatch, target, key_file: str):
-    """A fake ssh-keyscan on PATH that answers with the public key of ``key_file``; counts its runs."""
+    """A fake ssh-keyscan on PATH that answers with the public key of ``key_file``; counts its runs. On Windows it is
+    an .exe that ``_tool`` hands out in place of the system's OpenSSH one."""
     pub = sshsetup.ensure_key(tmp_path / key_file).split()
     bindir = tmp_path / ("scanbin-" + key_file)
     bindir.mkdir()
-    scan = bindir / "ssh-keyscan"
-    scan.write_text(
-        "#!/bin/sh\n"
-        'echo run >> "$FAKE_SCANS"\n'
-        f'echo "# {target.host}:23 SSH-2.0-x"\n'
-        f'echo "{target.host} {pub[0]} {pub[1]}"\n'
+    scan = fake_program(
+        bindir / "ssh-keyscan",
+        sh=("#!/bin/sh\n"
+            'echo run >> "$FAKE_SCANS"\n'
+            f'echo "# {target.host}:23 SSH-2.0-x"\n'
+            f'echo "{target.host} {pub[0]} {pub[1]}"\n'),
+        py=("import os\n"
+            "open(os.environ['FAKE_SCANS'], 'a').write('run\\n')\n"
+            f"print('# {target.host}:23 SSH-2.0-x')\n"
+            f"print('{target.host} {pub[0]} {pub[1]}')\n"),
     )
-    scan.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    _use_scan(monkeypatch, bindir, scan)
     monkeypatch.setenv("FAKE_SCANS", str(tmp_path / "scans"))
     return pub[1]
+
+
+def _use_scan(monkeypatch, bindir, scan):
+    if sys.platform == "win32":
+        real = sshsetup._tool
+        monkeypatch.setattr(sshsetup, "_tool", lambda name: str(scan) if name == "ssh-keyscan" else real(name))
+    else:
+        monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
 
 
 def _scans(tmp_path) -> int:
@@ -256,10 +282,8 @@ def test_scan_host_key_saves_nothing(target, tmp_path, monkeypatch):
 def test_scan_host_key_nothing_returned(target, tmp_path, monkeypatch):
     bindir = tmp_path / "scanbin"
     bindir.mkdir()
-    scan = bindir / "ssh-keyscan"
-    scan.write_text("#!/bin/sh\nexit 0\n")
-    scan.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    scan = fake_program(bindir / "ssh-keyscan", sh="#!/bin/sh\nexit 0\n", py="")
+    _use_scan(monkeypatch, bindir, scan)
     with pytest.raises(SshError):
         sshsetup.scan_host_key(target)
 
@@ -321,6 +345,7 @@ def test_confirm_host_saves_the_shown_key_but_not_over_a_different_saved_one(tar
     assert result.state == sshsetup.CHANGED and sshsetup.host_fingerprint(target) == shown.fingerprint
 
 
+@posix_tools
 @pytest.mark.parametrize("stderr", [
     "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!",
     "Host key verification failed.\r\nConnection closed",
@@ -335,6 +360,7 @@ def test_a_key_mismatch_raises_host_key_changed(target, fake_bin, monkeypatch, s
         assert isinstance(caught.value, SshError) and "identity" in caught.value.message
 
 
+@posix_tools
 def test_other_failures_are_plain_ssh_errors(target, fake_bin):
     script = fake_bin.parent / "fakebin" / "sftp"
     script.write_text("#!/bin/sh\ncat >/dev/null\necho 'Permission denied (publickey).' >&2\nexit 255\n")
@@ -384,6 +410,7 @@ def test_a_refused_key_is_its_own_error_and_a_refused_password_is_not():
     assert type(sshsetup._fail("connect to host h port 22: Connection refused")) is SshError
 
 
+@posix_tools
 @needs_keygen
 def test_install_key_stops_when_the_existing_list_cannot_be_read(target, fake_bin):
     """Review #31: only "not found" may start a fresh authorized_keys; any other failure uploads nothing."""
@@ -399,6 +426,7 @@ def test_install_key_stops_when_the_existing_list_cannot_be_read(target, fake_bi
     assert "put " not in (fake_bin / "batch").read_text()
 
 
+@posix_tools
 @needs_keygen
 def test_install_key_starts_a_new_list_when_the_file_is_not_there(target, fake_bin):
     script = fake_bin.parent / "fakebin" / "sftp"
@@ -412,3 +440,71 @@ def test_install_key_starts_a_new_list_when_the_file_is_not_there(target, fake_b
     )
     sshsetup.install_key(target, "pw")
     assert "put " in (fake_bin / "batch").read_text()
+
+
+# ---------------------------------------------------------------------------
+# Windows: OpenSSH's own tools, paths in forward slashes, the key's ACL
+# ---------------------------------------------------------------------------
+def test_on_windows_ssh_is_given_forward_slashes(target, monkeypatch):
+    """ssh reads a backslash inside the quotes of an option as an escape; Windows OpenSSH reads either slash."""
+    from pathlib import PureWindowsPath
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    windows = SshTarget("h", "u", 22, PureWindowsPath("C:/Users/Some One/AppData/Roaming/Fotothiki/ssh/id_ed25519"),
+                        PureWindowsPath("C:/Users/Some One/AppData/Roaming/Fotothiki/ssh/known_hosts"))
+    opts = sshsetup.ssh_options(windows)
+    assert opts[:2] == ["-i", "C:/Users/Some One/AppData/Roaming/Fotothiki/ssh/id_ed25519"]
+    assert 'UserKnownHostsFile="C:/Users/Some One/AppData/Roaming/Fotothiki/ssh/known_hosts"' in opts
+    assert not any("\\" in o for o in opts)
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert sshsetup.ssh_options(target)[1] == str(target.key_file)  # elsewhere the path is untouched
+
+
+def test_on_windows_the_systems_openssh_comes_before_any_other_ssh(tmp_path, monkeypatch):
+    """A Git or PuTTY ssh further along PATH must never be the one that holds this app's key and known_hosts."""
+    system = tmp_path / "Windows"
+    (system / "System32" / "OpenSSH").mkdir(parents=True)
+    for name in ("ssh", "ssh-keygen", "ssh-keyscan"):
+        (system / "System32" / "OpenSSH" / f"{name}.exe").write_text("x")
+    monkeypatch.setenv("SystemRoot", str(system))
+    monkeypatch.setattr(sshsetup.shutil, "which", lambda name: f"C:/Git/usr/bin/{name}.exe")
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert sshsetup.windows_openssh_dir() == system / "System32" / "OpenSSH"
+    assert sshsetup._tool("ssh-keygen") == str(system / "System32" / "OpenSSH" / "ssh-keygen.exe")
+    assert sshsetup.ssh_program() == str(system / "System32" / "OpenSSH" / "ssh.exe")
+    assert sshsetup._tool("sftp") == "C:/Git/usr/bin/sftp.exe"  # not part of that folder here: PATH answers
+    (system / "System32" / "OpenSSH" / "ssh.exe").unlink()
+    assert sshsetup.windows_openssh_dir() is None and sshsetup.ssh_program() == "C:/Git/usr/bin/ssh.exe"
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert sshsetup.ssh_program() == "ssh" and sshsetup._tool("ssh") == "C:/Git/usr/bin/ssh.exe"
+
+
+def test_the_key_is_protected_only_on_windows(tmp_path, monkeypatch):
+    key = tmp_path / "k"
+    key.write_text("x")
+    calls = []
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(sshsetup.subprocess, "run", lambda *a, **k: calls.append(a) or None)
+    assert sshsetup.protect_key(key) is True and calls == []  # POSIX: made 0600, nothing to do here
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="icacls is Windows' own")
+def test_protect_key_leaves_the_key_to_the_current_user(tmp_path):
+    key = tmp_path / "id_test"
+    key.write_text("not a real key")
+    assert sshsetup.protect_key(key) is True
+    out = subprocess.run(["icacls", str(key)], capture_output=True, text=True).stdout
+    users = [ln.replace(str(key), "").strip().split(":(")[0].split("\\")[-1].lower()
+             for ln in out.splitlines() if ":(" in ln]
+    assert users == [os.environ["USERNAME"].lower()]  # no inherited "Users", no "Everyone"
+    assert sshsetup.protect_key(tmp_path / "missing") is False
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="icacls is Windows' own")
+def test_a_key_made_by_the_app_is_protected_and_ssh_keygen_can_read_it(target):
+    pub = sshsetup.ensure_key(target.key_file)
+    out = subprocess.run(["icacls", str(target.key_file)], capture_output=True, text=True).stdout
+    assert "Everyone" not in out and "BUILTIN\\Users" not in out and "Authenticated Users" not in out
+    if shutil.which("ssh-keygen"):  # Windows OpenSSH refuses a key that others can read
+        assert subprocess.check_output([sshsetup._tool("ssh-keygen"), "-y", "-f", str(target.key_file)],
+                                       text=True).split()[:2] == pub.split()[:2]

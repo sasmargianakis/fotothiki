@@ -27,7 +27,8 @@ def test_file_is_private_json(tmp_path):
     secrets.set_secret("b", "2")
     path = tmp_path / "secrets.json"
     assert json.loads(path.read_text()) == {"a": "1", "b": "2"}
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    if sys.platform != "win32":  # Windows has no permission bits; the file lives in the owner's profile
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
     assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".secrets-")] == []
 
 
@@ -174,4 +175,5 @@ def test_a_new_settings_folder_is_private_and_the_file_never_wider(tmp_path, mon
     secrets.set_secret("a", "1")
     assert seen == [0o600]
     assert stat.S_IMODE(os.stat(path.parent).st_mode) == 0o700
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    if sys.platform != "win32":  # Windows has no permission bits; the file lives in the owner's profile
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600

@@ -4,6 +4,7 @@ from datetime import datetime
 import numpy as np
 import pytest
 from import_support import fake_raw
+from link_support import link_dir, link_file
 from fotothiki.core import duplicates as dup
 from PIL import Image
 
@@ -59,7 +60,7 @@ def test_not_edit_names(stem):
 
 def test_file_symlinks_are_excluded_from_duplicate_groups(tmp_path):
     save(tmp_path / "Z.jpg", seed=1)
-    (tmp_path / "A.jpg").symlink_to("Z.jpg")
+    link_file(tmp_path / "A.jpg", "Z.jpg")
     assert dup.find_in_folder(tmp_path) == []
     (tmp_path / "Y.jpg").write_bytes((tmp_path / "Z.jpg").read_bytes())
     (group,) = dup.find_in_folder(tmp_path)
@@ -195,7 +196,7 @@ def test_find_in_tree_walks_subfolders_and_skips_hidden(tmp_path, cache):
 def test_duplicate_discovery_skips_directory_cycles(tmp_path, monkeypatch):
     save(tmp_path / "album/a.jpg")
     for name in ("back", "again"):
-        (tmp_path / "album" / name).symlink_to(tmp_path, target_is_directory=True)
+        link_dir(tmp_path / "album" / name, tmp_path)
     real = dup.scan_photos
     visits = []
 

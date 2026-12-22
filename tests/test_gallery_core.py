@@ -396,12 +396,12 @@ def test_new_gallery_uploads_everything(server):
     assert result.url == gallery["url"] and result.expires_on == "2027-01-03"
     assert progress[-1][0] == 4 and progress[-1][1] == 4
     assert all(p[3] >= p[2] for p in progress)
-    assert record.sources(slug) == {f"/p/DSC{i}.ARW": f"DSC{i}.jpg" for i in range(4)}
+    assert record.sources(slug) == {str(Path(f"/p/DSC{i}.ARW")): f"DSC{i}.jpg" for i in range(4)}
 
 
 def test_date_range_is_the_earliest_and_latest_taken(server):
     days = {"/p/a.ARW": datetime(2026, 11, 28, 9), "/p/b.ARW": datetime(2026, 11, 30, 18)}
-    run, _ = make_run(server, list(days), taken_of=lambda p: days[str(p)])
+    run, _ = make_run(server, list(days), taken_of=lambda p: days[Path(p).as_posix()])
     result = run.run()
     gallery = server.galleries[result.slug]
     assert (gallery["date_from"], gallery["date_to"]) == ("2026-11-28", "2026-11-30")

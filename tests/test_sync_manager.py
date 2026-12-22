@@ -3,7 +3,7 @@ import os
 import shutil
 from dataclasses import replace
 from datetime import datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 from backup_support import known_hosts_text
@@ -381,7 +381,7 @@ def test_preview_of_the_other_computer_probes_first_and_uses_its_answer(qapp, tm
     data = preview_for(qapp, world.sync, PAIR_REMOTE)
     pair = core.previewed[0]
     assert pair.b.remote and pair.b.host_name == "macbook" and not pair.fat
-    assert str(pair.b.path) == "/Users/alex/Pictures/Photos" and pair.b.unison_path.endswith("/unison")
+    assert pair.b.path == PurePosixPath("/Users/alex/Pictures/Photos") and pair.b.unison_path.endswith("/unison")
     assert world.sync.remote_status.usable and data.other == "MacBook Pro"
 
 

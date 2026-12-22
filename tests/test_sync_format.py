@@ -37,6 +37,19 @@ def test_tool_hints_by_platform():
     assert F.tool_headline("too_old", "Unison 2.48 is too old.") == "Unison 2.48 is too old."
 
 
+def test_tool_hints_on_windows_name_the_installer_and_the_package():
+    missing = F.tool_hint("missing", "win32")
+    assert "Fotothiki" in missing and "winget install bcpierce00.unison" in missing and "apt" not in missing
+    assert "brew" not in missing and "PowerShell" in missing
+    assert "winget upgrade bcpierce00.unison" in F.tool_hint("too_old", "win32")
+
+
+def test_only_windows_says_it_starts_the_sync_itself():
+    assert F.start_note("win32") == F.WINDOWS_START_NOTE
+    assert "cannot start one towards a Windows computer" in F.WINDOWS_START_NOTE
+    assert F.start_note("linux") == "" and F.start_note("darwin") == ""
+
+
 def test_describe_path_shows_edits_as_the_photo():
     assert F.describe_path("Trip/.fotothiki/A1.ARW.json") == ("A1.ARW", "Trip", True)
     assert F.describe_path("Trip/A1.ARW") == ("A1.ARW", "Trip", False)

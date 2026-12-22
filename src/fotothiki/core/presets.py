@@ -11,6 +11,7 @@ from importlib import resources
 from pathlib import Path
 
 from .paths import config_dir
+from . import fsutil
 
 PRESETS_FILENAME = "export_presets.json"
 MIN_PX, MAX_PX = 16, 20000
@@ -112,11 +113,14 @@ def user_presets_path() -> Path:
 def _write_defaults(path: Path) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".presets-", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(_default_text())
-        os.replace(tmp, path)
+        fsutil.replace(tmp, path)
     except BaseException:
-        Path(tmp).unlink(missing_ok=True)
+        try:
+            fsutil.remove_file(tmp)
+        except FileNotFoundError:
+            pass
         raise
 
 

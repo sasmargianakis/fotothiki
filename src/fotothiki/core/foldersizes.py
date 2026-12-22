@@ -12,6 +12,7 @@ import json
 import os
 import threading
 from pathlib import Path
+from . import fsutil
 
 _UNITS = ("KB", "MB", "GB", "TB")
 
@@ -33,7 +34,7 @@ def count_tree(root: Path | str, stop: threading.Event | None = None) -> dict[st
             with os.scandir(folder) as entries:
                 for entry in entries:
                     try:
-                        if entry.is_symlink():
+                        if fsutil.is_link_entry(entry):
                             continue
                         if entry.is_dir(follow_symlinks=False):
                             parent[entry.path] = folder
@@ -83,8 +84,8 @@ def save_sizes(path: Path, sizes: dict[str, int]) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps({"version": 1, "sizes": sizes}), encoding="utf-8")
-    os.replace(tmp, path)
+    tmp.write_text(json.dumps({"version": 1, "sizes": sizes}), encoding="utf-8", newline="\n")
+    fsutil.replace(tmp, path)
 
 
 def is_under(path: str, root: str) -> bool:

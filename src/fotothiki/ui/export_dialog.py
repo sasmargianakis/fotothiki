@@ -43,7 +43,7 @@ from ..editing import EditSession
 from ..originals import Batch, Originals, left_out
 from ..state import AppState, ExportPrefs
 from .icons import icon
-from .widgets import SegmentedControl, transparent
+from .widgets import REVEAL_TEXT, SegmentedControl, transparent
 
 DIALOG_W = 640
 LEFT_W = 252
@@ -624,7 +624,7 @@ class ExportDialog(QDialog):
         v.addStretch(1)
         row = QHBoxLayout()
         row.setSpacing(10)
-        self.reveal_button = QPushButton("Show in file manager")
+        self.reveal_button = QPushButton(REVEAL_TEXT)
         self.reveal_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.reveal_button.clicked.connect(self.reveal)
         self.done_button = QPushButton("Done")

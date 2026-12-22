@@ -18,6 +18,12 @@ computer reached over ssh. "To a" means a change that flows to a. The few facts 
 - Unison splits ``sshargs`` and ``servercmd`` at spaces and honours only backslash (not quotes); the remote shell
   then parses the joined servercmd again. ``_unison_words`` does both layers of quoting.
 - ``forcepartial "Path p -> root"`` makes ``root`` the winner for ``p``. ``p`` is a glob: ``[ ] { } * ? \\`` are escaped.
+
+On Windows (only there; the other platforms run exactly the code above) this computer has no ``/bin/sh``: the local
+server of a drive is ``local-server.cmd`` (its environment comes from ``FOTOTHIKI_SERVER_*`` variables), ssh is
+Windows' own OpenSSH given to Unison as ``sshcmd`` (its messages stay on Unison's output), no program opens a
+window, and a cancel is CTRL_BREAK, then the process tree is ended. The other computer's paths are always POSIX
+(``PurePosixPath``), never a local ``Path``.
 """
 
 from __future__ import annotations
@@ -32,17 +38,21 @@ import shlex
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 import unicodedata
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath
 
-from . import held, legacy, neversync, sshsetup
-from .proc import system_env
+from . import fsutil, held, legacy, neversync, sshsetup
+from .proc import hidden_window, system_env
 from .restic import keep_awake_command, start_keep_awake  # noqa: F401  (keep_awake_command re-exported)
+from .restic import _interrupt, _spawn_flags  # Windows: CTRL_BREAK to the run's own process group, and no window
+
+_WINDOWS = sys.platform == "win32"
 
 MIN_VERSION = (2, 52, 0)
 HELD_DIR = held.HELD_DIR
@@ -77,14 +87,46 @@ def _usable(path: Path) -> bool:
     return path.is_file() and os.access(path, os.X_OK)
 
 
+def windows_places() -> list[Path]:
+    """Where ``unison.exe`` can be on Windows besides PATH: next to the app first (the installer puts it there:
+    ``<install folder>\\unison.exe``; a PyInstaller build also keeps data files in ``_internal``), then the usual
+    install folders. Only ``unison.exe`` is needed; ``unison-fsmonitor.exe`` is for ``-repeat watch``, which the
+    app does not use."""
+    env = os.environ
+    places = [Path(sys.executable).parent]
+    bundle = getattr(sys, "_MEIPASS", None)
+    if bundle:
+        places.append(Path(bundle))
+    places += [p / "unison" for p in places]
+    local, profile = env.get("LOCALAPPDATA"), env.get("USERPROFILE")
+    if local:
+        places.append(Path(local) / "Microsoft" / "WinGet" / "Links")
+        places.append(Path(local) / "Programs" / "Unison")
+    if profile:
+        places.append(Path(profile) / "scoop" / "shims")
+    for name in ("ProgramFiles", "ProgramFiles(x86)"):
+        if env.get(name):
+            places.append(Path(env[name]) / "Unison")
+    if env.get("ProgramData"):
+        places.append(Path(env["ProgramData"]) / "chocolatey" / "bin")
+    return places
+
+
 def find_unison() -> Path | None:
-    """``$FOTOTHIKI_UNISON``, then PATH, then the usual install folders (a Mac app started from Finder has no Homebrew on PATH)."""
+    """``$FOTOTHIKI_UNISON``, then PATH, then the usual install folders (a Mac app started from Finder has no
+    Homebrew on PATH; on Windows the copy next to the app and the usual places)."""
     override = os.environ.get("FOTOTHIKI_UNISON")
     if override and _usable(Path(override)):
         return Path(override)
     found = shutil.which("unison")
     if found:
         return Path(found)
+    if _WINDOWS:
+        for folder in windows_places():
+            candidate = folder / "unison.exe"
+            if _usable(candidate):
+                return candidate
+        return None
     for folder in ("/usr/bin", "/usr/local/bin", "/opt/homebrew/bin", str(Path.home() / ".local" / "bin")):
         candidate = Path(folder) / "unison"
         if _usable(candidate):
@@ -108,7 +150,7 @@ def unison_version(binary: Path | str) -> tuple[int, int, int]:
     try:
         proc = subprocess.run(
             [str(binary), "-version"], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
-            env=system_env(),
+            env=system_env(), **hidden_window(),
         )  # fmt: skip
     except (OSError, subprocess.SubprocessError) as exc:
         raise UnisonError("missing", "Unison could not be started.") from exc
@@ -139,12 +181,20 @@ def local_unison(binary: Path | str | None = None) -> tuple[Path, tuple[int, int
 
 
 def state_dir() -> Path:
-    """Unison's own folder (archives, profiles) for this app: ``~/.fotothiki-sync/unison``, never ``~/.unison``."""
+    """Unison's own folder (archives, profiles) for this app: ``~/.fotothiki-sync/unison``, never ``~/.unison``.
+    On Windows it is ``%APPDATA%\\Fotothiki\\sync\\unison``, next to the app's settings."""
     override = os.environ.get("FOTOTHIKI_SYNC_STATE")
     if override:
         return Path(override)
+    if _WINDOWS:
+        return _windows_state_dir()
     legacy.migrate_sync_state(Path.home())  # ~/.lrlight-sync -> ~/.fotothiki-sync, so old archives are found
     return Path.home() / STATE_SUBDIR
+
+
+def _windows_state_dir() -> Path:
+    base = os.environ.get("APPDATA")
+    return (Path(base) if base else Path.home() / "AppData" / "Roaming") / "Fotothiki" / "sync" / "unison"
 
 
 # ---------------------------------------------------------------------------
@@ -153,12 +203,18 @@ def state_dir() -> Path:
 @dataclass(frozen=True)
 class Side:
     label: str  # shown to the user: "This computer", "MacBook Pro", "2TBnvme"
-    path: Path  # absolute path of the library folder (on that computer, for a remote side)
+    path: PurePath  # absolute path of the library folder: a ``Path`` here, a ``PurePosixPath`` on another computer
     host_name: str  # short lower-case name for UNISONLOCALHOSTNAME; keep it the same from run to run
     ssh: sshsetup.SshTarget | None = None  # set for a folder on another computer
     unison_path: str = ""  # the unison program on that computer (full path: Homebrew is not on a non-interactive PATH)
     home: str = ""  # that computer's home folder, from the probe; "$HOME" is used when empty
     ssh_command: str = ""  # replaces "ssh" (tests; the local-server script); run through remote-ssh.sh
+
+    def __post_init__(self) -> None:
+        # Another computer's folder is a POSIX path whatever this computer is: on Windows a plain ``Path`` would
+        # turn "/home/x" into "\\home\\x".
+        if self.ssh is not None and not isinstance(self.path, PurePosixPath):
+            object.__setattr__(self, "path", PurePosixPath(self.path.as_posix()))
 
     @property
     def remote(self) -> bool:
@@ -247,6 +303,29 @@ def local_server_script() -> str:
     )
 
 
+SERVER_BACKUP_VAR = "FOTOTHIKI_SERVER_BACKUPDIR"  # Windows: what ``local-server.cmd`` hands to the drive's Unison
+SERVER_HOST_VAR = "FOTOTHIKI_SERVER_HOST"
+SERVER_PROGRAM_VAR = "FOTOTHIKI_SERVER_PROGRAM"
+
+
+def local_server_cmd() -> str:
+    """Windows form of ``local_server_script``: ``-sshcmd`` for side b when it is a folder on this computer.
+
+    Unison starts it like ssh: ``-l USER HOST -e none PROGRAM -server ...`` (five words, then the command). The
+    drive's Unison is started from here with its own variables, which come from the environment of this run: no
+    shell syntax to quote, and the program's path is not read as an argument (cmd splits those at ``=`` ``,`` ``;``)."""
+    return (
+        "@echo off\r\n"
+        "rem Fotothiki: Unison starts this like ssh. Run the command here, as its own process.\r\n"
+        "shift & shift & shift & shift & shift\r\n"
+        f'set "UNISONBACKUPDIR=%{SERVER_BACKUP_VAR}%"\r\n'
+        f'set "UNISONLOCALHOSTNAME=%{SERVER_HOST_VAR}%"\r\n'
+        'if not defined HOME set "HOME=%USERPROFILE%"\r\n'
+        f'"%{SERVER_PROGRAM_VAR}%" %2 %3 %4 %5 %6 %7 %8 %9\r\n'
+        "exit /b %errorlevel%\r\n"
+    )
+
+
 SSH_LOG_VAR = "FOTOTHIKI_SSH_LOG"
 SSH_PROGRAM_VAR = "FOTOTHIKI_SSH"
 
@@ -263,7 +342,37 @@ def remote_ssh_script() -> str:
     )
 
 
+_CMD_UNSAFE = "&^%"  # cmd.exe reads these in the script's own path (the command line Unison builds starts with it)
+_SERVER_WORD = "unison"  # servercmd on Windows: local-server.cmd ignores it, so the program's path is not on cmd's line
+
+
+def _cmd_safe_folder(folder: Path) -> Path:
+    """Windows: ``folder`` when cmd.exe can run a script in it; else another per-user folder whose path has none of
+    ``& ^ %`` (a profile named "R&D" would otherwise end every drive run with 'Lost connection with the server')."""
+    if not any(c in str(folder) for c in _CMD_UNSAFE):
+        return folder
+    for var in ("LOCALAPPDATA", "APPDATA", "ProgramData", "PUBLIC"):
+        base = os.environ.get(var)
+        if not base:
+            continue
+        other = Path(base) / "Fotothiki" / "sync"
+        if any(c in str(other) for c in _CMD_UNSAFE):
+            continue
+        try:
+            other.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            continue
+        return other
+    raise UnisonError(
+        "no_server_folder",
+        f"Fotothiki cannot start Unison for a drive: the folder {folder} has a & ^ or % in its name, and no other "
+        "folder is free for it.",
+    )
+
+
 def _ensure_local_server(folder: Path) -> Path:
+    if _WINDOWS:
+        return _ensure_script(_cmd_safe_folder(folder) / "local-server.cmd", local_server_cmd())
     return _ensure_script(folder / "local-server.sh", local_server_script())
 
 
@@ -273,12 +382,13 @@ def _ensure_remote_ssh(folder: Path) -> Path:
 
 def _ensure_script(script: Path, text: str) -> Path:
     try:
-        current = script.read_text(encoding="utf-8")
+        current = script.read_bytes()
     except OSError:
-        current = ""
-    if current != text:
+        current = b""
+    wanted = text.encode("utf-8")
+    if current != wanted:
         tmp = script.with_name(script.name + ".tmp")
-        tmp.write_text(text, encoding="utf-8")
+        tmp.write_bytes(wanted)
         os.chmod(tmp, 0o755)
         os.replace(tmp, script)
     return script
@@ -296,6 +406,47 @@ def _ssh_prefs(side: Side, program: str, ssh_script: Path | None = None) -> list
     elif side.ssh_command:
         lines.append(f"sshcmd = {side.ssh_command}")
     lines.append(f"servercmd = {_unison_words(_server_words(side, program))}")
+    return lines
+
+
+def _true_case(path: str) -> str:
+    """Windows: ``path`` spelled as it is on disk (``Q:/photos`` -> ``Q:/Photos``), the way Unison names a root; the
+    drive letter is kept (a subst or mapped drive stays itself). ``path`` itself when it cannot be told."""
+    if not _WINDOWS or sys.platform != "win32":
+        return path
+    try:
+        import ctypes
+
+        get_long = ctypes.windll.kernel32.GetLongPathNameW
+        get_long.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint]
+        get_long.restype = ctypes.c_uint
+        buf = ctypes.create_unicode_buffer(32768)
+        n = get_long(str(path).replace("/", "\\"), buf, len(buf))
+        if 0 < n < len(buf):
+            return buf.value.replace("\\", "/")
+    except (OSError, AttributeError, ValueError):
+        pass
+    return path
+
+
+def _root_aliases(pair: Pair) -> list[str]:
+    """Windows: a drive gets another letter when it is plugged in again, and Unison files its archive under the
+    root's name, letter included. ``rootalias`` makes every letter one name, so the archive is found again and the
+    first-sync question is not asked a second time. (The rest of the path stays in the name: another folder on the
+    drive is another pair.)"""
+    lines = []
+    for side in (pair.a, pair.b):
+        path = side.path.as_posix()
+        if side.remote or len(path) < 3 or path[1] != ":":
+            continue
+        spellings = [path]
+        true = _true_case(path)
+        if true != path and len(true) > 2 and true[1] == ":":
+            spellings.append(true)  # Unison names the root as it is on disk: both spellings are the same name
+        for spelling in spellings:
+            lines.append(
+                f"rootalias = //{side.host_name}/{spelling[0].upper()}{spelling[1:]} -> //{side.host_name}/DRIVE{spelling[2:]}"
+            )
     return lines
 
 
@@ -336,8 +487,13 @@ def build_profile(
     ]
     if pair.fat:
         lines.append("fat = true")
+    if _WINDOWS:
+        lines += _root_aliases(pair)
     if pair.b.remote:
         lines += _ssh_prefs(pair.b, pair.b.unison_path or "unison", ssh_script)
+    elif pair._local_server and _WINDOWS:
+        script = server_script or state_dir() / "local-server.cmd"
+        lines += [f"sshcmd = {script}", f"servercmd = {_SERVER_WORD}"]
     elif pair._local_server:
         script = server_script or state_dir() / "local-server.sh"
         lines += [f"sshcmd = {script}", f"servercmd = {_unison_words(_server_words(pair.b, local_program))}"]
@@ -641,13 +797,13 @@ def _list_local(root: Path, rels: Sequence[str]) -> dict[str, list[tuple[str, in
         if not top.is_dir():
             result[rel] = files
             continue
-        for folder, dirs, names in os.walk(top, followlinks=False):
+        for folder, dirs, names in fsutil.walk(top):
             here = Path(folder).relative_to(root).as_posix()
             dirs[:] = sorted(d for d in dirs if not is_ignored(f"{here}/{d}"))
             for name in sorted(names):
                 full = os.path.join(folder, name)
                 rel_file = f"{here}/{name}"
-                if is_ignored(rel_file) or os.path.islink(full):
+                if is_ignored(rel_file) or fsutil.islink_quiet(full):
                     continue
                 try:
                     files.append((rel_file, os.lstat(full).st_size))
@@ -736,17 +892,27 @@ def _explain_ssh(stderr: str, label: str = "the other computer") -> str:
 
 
 def make_remote_runner(
-    target: sshsetup.SshTarget, *, ssh_command: str = "ssh", timeout: float = 600.0
+    target: sshsetup.SshTarget, *, ssh_command: str = "", timeout: float = 600.0
 ) -> RunRemote:
-    """``run(script) -> stdout``: feeds a POSIX sh script to ``sh -s`` over ssh, so the login shell does not matter."""
+    """``run(script) -> stdout``: feeds a POSIX sh script to ``sh -s`` over ssh, so the login shell does not matter.
+    The script runs on the other computer (Linux or macOS), whatever this one is."""
+    ssh_command = ssh_command or sshsetup.ssh_program()
 
     def run(script: str) -> str:
         argv = [ssh_command, *sshsetup.ssh_options(target), "-p", str(target.port), target.destination, "sh", "-s"]
         try:
-            proc = subprocess.run(
-                argv, input=script, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                timeout=timeout, env=system_env(),
-            )  # fmt: skip
+            if _WINDOWS:  # as bytes: a text pipe would write "\r\n" for every line end, and sh there reads "\r" as text
+                proc = subprocess.run(
+                    argv, input=script.encode("utf-8"), capture_output=True, timeout=timeout, env=system_env(),
+                    **hidden_window(),
+                )  # fmt: skip
+                proc.stdout = proc.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
+                proc.stderr = proc.stderr.decode("utf-8", "replace").replace("\r\n", "\n")
+            else:
+                proc = subprocess.run(
+                    argv, input=script, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                    timeout=timeout, env=system_env(),
+                )  # fmt: skip
         except subprocess.TimeoutExpired as exc:
             raise UnisonError("unreachable", _explain_ssh("timed out")) from exc
         except OSError as exc:
@@ -874,13 +1040,18 @@ def _run_unison(
     """
     if cancel is not None and cancel.is_set():
         raise UnisonError("cancelled", "Cancelled.")
+    # Windows: no window, and its own process group so that CTRL_BREAK reaches this run only. Elsewhere: its own session.
+    own = _spawn_flags() if _WINDOWS else {"start_new_session": True}
     try:
         proc = subprocess.Popen(
-            argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
-            start_new_session=True,
+            argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, **own,
         )  # fmt: skip
     except OSError as exc:
         raise UnisonError("missing", f"Unison could not be started: {exc.strerror or exc}") from exc
+    if _WINDOWS:
+        # Unison reads its profile before it starts ssh / the drive's server, so these are born after the assignment
+        # below and join the job; a failure to assign leaves today's behaviour (taskkill of the tree).
+        _job_attach(proc)
 
     items: queue.Queue[str | None] = queue.Queue()
 
@@ -903,6 +1074,11 @@ def _run_unison(
         if pending:
             items.put(pending)
         items.put(None)
+        if _WINDOWS:  # the run thread leaves the close to us while a helper still holds the pipe (a close blocks a read)
+            try:
+                proc.stdout.close()  # type: ignore[union-attr]
+            except (OSError, ValueError):
+                pass
 
     reader = threading.Thread(target=pump, daemon=True)
     reader.start()
@@ -915,7 +1091,10 @@ def _run_unison(
             if cancel is not None and cancel.is_set() and interrupted_at is None:
                 interrupted_at = time.monotonic()
                 try:
-                    proc.send_signal(signal.SIGINT)
+                    if _WINDOWS:
+                        _interrupt(proc)  # CTRL_BREAK; the tree is ended after the grace period
+                    else:
+                        proc.send_signal(signal.SIGINT)
                 except (OSError, ValueError):
                     pass
             if interrupted_at is not None and time.monotonic() - interrupted_at > _CANCEL_GRACE:
@@ -945,12 +1124,112 @@ def _run_unison(
         if helper is not None and helper.poll() is None:
             helper.terminate()
         reader.join(timeout=2)
-        if proc.stdout is not None:
+        if proc.stdout is not None and not (_WINDOWS and reader.is_alive()):
             proc.stdout.close()
     return _Outcome(proc.returncode, kept, interrupted_at is not None)
 
 
+def _job_attach(proc: subprocess.Popen) -> None:
+    """Windows: put the run in a Job Object that kills all its members when ended or when the handle closes.
+    Kept on ``proc._fotothiki_job``; None when it could not be made (some sandboxes), which is not an error."""
+    proc._fotothiki_job = None  # type: ignore[attr-defined]
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+        k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        k32.SetInformationJobObject.restype = wintypes.BOOL
+        k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        k32.AssignProcessToJobObject.restype = wintypes.BOOL
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        k32.CloseHandle.restype = wintypes.BOOL
+
+        class _Basic(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD), ("SchedulingClass", wintypes.DWORD),
+            ]  # fmt: skip
+
+        class _Io(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_uint64) for n in (
+                "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+                "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")
+            ]  # fmt: skip
+
+        class _Ext(ctypes.Structure):
+            _fields_ = [
+                ("BasicLimitInformation", _Basic), ("IoInfo", _Io), ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]  # fmt: skip
+
+        job = k32.CreateJobObjectW(None, None)
+        if not job:
+            return
+        info = _Ext()
+        info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        ok = k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info))  # ExtendedLimitInformation
+        if ok:
+            ok = k32.AssignProcessToJobObject(job, int(proc._handle))  # type: ignore[attr-defined]
+        if not ok:
+            k32.CloseHandle(job)
+            return
+        proc._fotothiki_job = int(job)  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001 - never fail a run because of the safety net
+        proc._fotothiki_job = None  # type: ignore[attr-defined]
+
+
+def _job_end(proc: subprocess.Popen) -> None:
+    """Windows: end everything still in the run's job (also when Unison itself has exited) and close the handle."""
+    job = getattr(proc, "_fotothiki_job", None)
+    if not job or sys.platform != "win32":
+        return
+    proc._fotothiki_job = None  # type: ignore[attr-defined]
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        k32.TerminateJobObject.restype = wintypes.BOOL
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        k32.CloseHandle.restype = wintypes.BOOL
+        k32.TerminateJobObject(job, 1)
+        k32.CloseHandle(job)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _kill_tree_windows(proc: subprocess.Popen) -> None:
+    """Windows: end Unison and what it started (ssh, the drive's server). Only a process that is still ours:
+    a finished one may have given its number to another program."""
+    if proc.poll() is not None:
+        return
+    try:
+        subprocess.run(
+            ["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=15,
+            stdin=subprocess.DEVNULL, **hidden_window(),
+        )  # fmt: skip
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+
+
 def _kill_group(proc: subprocess.Popen) -> None:
+    if _WINDOWS:
+        _kill_tree_windows(proc)
+        _job_end(proc)  # whatever is left in the run's job, also when Unison is already gone
+        return
     try:
         os.killpg(proc.pid, signal.SIGKILL)
     except (OSError, ProcessLookupError):
@@ -1055,7 +1334,12 @@ def _prepare(
             if seal_old:
                 held.seal(side.path, now)
     server = _ensure_local_server(folder) if pair._local_server else None
-    ssh_script = _ensure_remote_ssh(folder) if pair.b.remote else None
+    if not pair.b.remote:
+        ssh_script = None
+    elif _WINDOWS:  # no sh script: Windows' own ssh is Unison's sshcmd (a test's fake one is given as ssh_command)
+        ssh_script = None if pair.b.ssh_command else Path(sshsetup.ssh_program())
+    else:
+        ssh_script = _ensure_remote_ssh(folder)
     text = build_profile(
         pair, preview=preview, force=force, choices=choices, auto_paths=auto_paths,
         local_program=str(program), server_script=server, ssh_script=ssh_script,
@@ -1069,7 +1353,12 @@ def _prepare(
         "UNISONLOCALHOSTNAME": pair.a.host_name,
     }
     ssh_log = None
-    if ssh_script is not None:
+    if _WINDOWS:
+        if pair._local_server:  # what local-server.cmd gives the drive's own Unison
+            variables[SERVER_BACKUP_VAR] = pair.b.incoming
+            variables[SERVER_HOST_VAR] = pair.b.host_name
+            variables[SERVER_PROGRAM_VAR] = str(program)
+    elif ssh_script is not None:
         ssh_log = folder / f"{name}.ssh.log"
         variables[SSH_LOG_VAR] = str(ssh_log)
         variables[SSH_PROGRAM_VAR] = pair.b.ssh_command or "ssh"
@@ -1207,6 +1496,26 @@ def _split_reason(rest: str) -> tuple[str, str]:
     return rest, ""
 
 
+# Windows only: what Unison says when the other computer has a name this one cannot hold, in this app's words.
+_WINDOWS_REASONS = (
+    ("The name of this Unix file is not allowed under Windows",
+     "Windows cannot keep this name (a character it does not allow, a dot or a space at the end, or a device name). "
+     "It stays on the other computer."),
+    ("Two or more files on a case-sensitive system have names identical except for case",
+     "Windows does not tell this name from another one that differs only in capital letters. It stays on the other "
+     "computer."),
+)  # fmt: skip
+
+
+def plain_reason(reason: str) -> str:
+    """The reason Unison gave for leaving a file, as a sentence for the user (changed only on Windows)."""
+    if _WINDOWS:
+        for start, text in _WINDOWS_REASONS:
+            if reason.startswith(start):
+                return text
+    return reason
+
+
 def parse_size(number: str, unit: str) -> int:
     """``("1.2", "K")`` -> bytes. Unison prints B, KiB, MiB, GiB (and TiB) with two decimals."""
     return int(float(number) * _UNITS.get(unit.upper() or "B", 1))
@@ -1234,6 +1543,15 @@ def parse_progress(line: str) -> tuple[float, int, int, int, int, float | None, 
     return float(pct), int(done), int(total), parse_size(n1, u1), parse_size(n2, u2), rate, _eta(eta)
 
 
+def _drive_letter_forms(path: str) -> set[str]:
+    """Windows: a path in the forms Unison may print it: either slash, the drive letter in capitals or not."""
+    slashes = path.replace("\\", "/")
+    forms = {path, slashes}
+    if len(slashes) > 1 and slashes[1] == ":":
+        forms |= {slashes[0].upper() + slashes[1:], slashes[0].lower() + slashes[1:]}
+    return forms
+
+
 def _root_forms(pair: Pair, which: str) -> list[str]:
     side = pair.side(which)
     # Unison prints a root as the path (this computer's own) or as //<host name>//<path> (a server's).
@@ -1241,6 +1559,10 @@ def _root_forms(pair: Pair, which: str) -> list[str]:
     if not side.remote:
         forms.add(os.path.realpath(side.path))
         forms.add(str(side.path))
+    if _WINDOWS and not side.remote:  # Unison writes a Windows path with forward slashes, the drive letter in capitals
+        for path in {os.path.realpath(side.path), str(side.path), _true_case(str(side.path))}:
+            for form in _drive_letter_forms(path):
+                forms.update((form, f"//{side.host_name}/{form}"))
     return sorted((f for f in forms if f), key=len, reverse=True)
 
 
@@ -1325,7 +1647,8 @@ class _ApplyReader:
         reason = _REASON_RE.match(line)
         if reason:
             target = self.result.skipped if reason.group(1) == "skipped" else self.result.failed
-            target.append(_split_reason(reason.group("rest")))
+            path, why = _split_reason(reason.group("rest"))
+            target.append((path, plain_reason(why)))
             return
         if stripped.startswith("Fatal error"):
             self.result.fatal = stripped.removeprefix("Fatal error: ")
@@ -1395,6 +1718,11 @@ def apply(
     if outcome.cancelled:
         return result
     if outcome.code not in (0, 1, 2):  # 3 is fatal; a negative code is a signal
+        error = _error_from([*tail, *prepared.ssh_lines], outcome.code, pair)
+        result.fatal = error.message
+        raise error
+    if _WINDOWS and outcome.code in (1, 2) and not result.finished:
+        # Windows ends a killed process with code 1 (taskkill, End task): without Unison's closing line it did not finish
         error = _error_from([*tail, *prepared.ssh_lines], outcome.code, pair)
         result.fatal = error.message
         raise error

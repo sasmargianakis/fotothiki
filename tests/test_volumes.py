@@ -40,7 +40,7 @@ def test_linux_volumes_from_sample(monkeypatch, tmp_path):
     real_read = Path.read_text
 
     def fake_read(self, *a, **k):
-        if str(self) == "/proc/self/mountinfo":
+        if self.as_posix() == "/proc/self/mountinfo":
             return real_read(sample, *a, **k)
         return real_read(self, *a, **k)
 

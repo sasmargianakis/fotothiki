@@ -21,6 +21,7 @@ from .backup_config import FolderRef, make_ref, resolve
 from .paths import config_dir
 from .sync_config import clamp_days, short_hostname
 from .volumes import Volume
+from . import fsutil
 
 if TYPE_CHECKING:
     from .storage.base import Storage
@@ -364,14 +365,14 @@ class StorageConfig:
         path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
                 json.dump(self.to_dict(), f, indent=2)
             if _POSIX:
                 os.chmod(tmp, 0o600)
-            os.replace(tmp, path)
+            fsutil.replace(tmp, path)
         except BaseException:
             try:
-                os.unlink(tmp)
+                fsutil.remove_file(tmp)
             except OSError:
                 pass
             raise

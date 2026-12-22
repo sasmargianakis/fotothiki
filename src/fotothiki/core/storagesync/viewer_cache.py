@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from .. import fsutil
 from ..library import is_raw
 from ..storage.base import Offline
 from . import layout
@@ -26,6 +27,14 @@ from .viewer import ViewerReader
 GB = 1_000_000_000
 LIMITS_GB = (1, 5, 10, 25, 50)
 ALL_THUMBNAILS = "all-thumbnails"
+
+
+def _forget(path) -> None:
+    """Remove a file of this app's own, when it is there (what ``Path.unlink(missing_ok=True)`` does)."""
+    try:
+        fsutil.remove_file(path)
+    except FileNotFoundError:
+        pass
 
 
 @dataclass(frozen=True)
@@ -68,7 +77,7 @@ class ViewerCache:
         self.offline = Path(files_dir) / "viewer-offline-v1"
         for folder in (self.cache, self.offline):
             folder.mkdir(parents=True, exist_ok=True)
-            if folder.is_symlink():
+            if fsutil.is_link(folder):
                 raise ValueError("Viewer folders must be private directories.")
         self.db = sqlite3.connect(Path(files_dir) / "viewer-cache-v1.sqlite")
         self.db.execute("PRAGMA journal_mode=WAL")
@@ -123,7 +132,7 @@ class ViewerCache:
                     for entry in entries:
                         key = entry.name
                         if key.startswith("fetch-") and key.endswith(".part"):
-                            Path(entry.path).unlink(missing_ok=True)
+                            _forget(Path(entry.path))
                         if not layout.is_hash(key):
                             continue
                         try:
@@ -135,7 +144,7 @@ class ViewerCache:
                             if not pinned:
                                 self._used += size
                         elif not entry.is_dir(follow_symlinks=False):
-                            Path(entry.path).unlink(missing_ok=True)
+                            _forget(Path(entry.path))
             self.db.executemany("DELETE FROM copies WHERE key=?", ((k,) for k in known))
             self._trim(self.limit)
 
@@ -162,7 +171,7 @@ class ViewerCache:
             key, size = self.db.execute(
                 "SELECT key, bytes FROM copies WHERE pinned=0 ORDER BY touched LIMIT 1"
             ).fetchone()
-            self._file(key, False).unlink(missing_ok=True)
+            _forget(self._file(key, False))
             self.db.execute("DELETE FROM copies WHERE key=?", (key,))
             self._used -= size
 
@@ -180,14 +189,14 @@ class ViewerCache:
         path = self._file(key, pinned)
         with self._transaction():
             try:
-                if not path.is_symlink() and path.stat().st_size == size:
+                if not fsutil.is_link(path) and path.stat().st_size == size:
                     if not pinned:
                         self.tick += 1
                         self.db.execute("UPDATE copies SET touched=? WHERE key=?", (self.tick, key))
                     return path
             except FileNotFoundError:
                 pass
-            path.unlink(missing_ok=True)
+            _forget(path)
             self.db.execute("DELETE FROM copies WHERE key=?", (key,))
             if not pinned:
                 self._used -= size
@@ -239,7 +248,7 @@ class ViewerCache:
             with self._transaction():
                 if not group:
                     self._trim(self.limit - size)
-                os.replace(temp, target)
+                fsutil.replace(temp, target)
                 self.tick += 1
                 self.db.execute("INSERT OR REPLACE INTO copies VALUES (?,?,?,?,?)",
                                 (key, kind, size, self.tick, bool(group)))
@@ -247,12 +256,12 @@ class ViewerCache:
                     self._pin(group, key)
             if existing:
                 self._used -= size
-                existing.unlink(missing_ok=True)
+                _forget(existing)
             elif not group:
                 self._used += size
             return target
         finally:
-            temp.unlink(missing_ok=True)
+            _forget(temp)
 
     def _download(self, reader: ViewerReader, photo: Photo, kind: str, temp: Path, pinned: bool) -> int:
         digest = hashlib.sha256()
@@ -332,4 +341,4 @@ class ViewerCache:
                     self.db.execute("DELETE FROM copies WHERE key=? AND pinned=1", (key,))
                     released.append(key)
         for key in released:
-            self._file(key, True).unlink(missing_ok=True)
+            _forget(self._file(key, True))

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QToolButton, QWidget
 
@@ -106,11 +108,17 @@ class ImportBanner(QFrame):
             self._mode = _DONE
             report, card = state.import_report, state.import_card
             first, second = result_text(report)
+            tip = ""
+            if sys.platform == "win32":  # no eject on Windows: say how to take the card out (short: the bar is one line)
+                second = f"{second} Safely remove the card before taking it out."
+                tip = importer.EJECT_HINT_WINDOWS
             self.text.setText(self._note or f"<b>{first}</b> " + dim.format(second))
+            self.text.setToolTip(tip)
             self.primary.setText("Show photos")
             self.primary.setVisible(bool(report.folders))
             self.secondary.setText("Eject card")
-            self.secondary.setVisible(card is not None and card.mount.exists() and not self._ejected)
+            self.secondary.setVisible(sys.platform != "win32" and card is not None
+                                      and card.mount.exists() and not self._ejected)
             self.close_button.setVisible(True)
         else:
             card = state.banner_card()

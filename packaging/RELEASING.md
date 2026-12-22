@@ -22,10 +22,11 @@ Artifacts and their names:
 | `fotothiki-<version>-py3-none-any.whl`, `fotothiki-<version>.tar.gz` | `python -m build` | any machine |
 | `Fotothiki-<version>-x86_64.AppImage` | `packaging/linux/build_appimage.sh` | Linux x86_64, old glibc (below) |
 | `Fotothiki-<version>-macOS-arm64.zip` (contains `Fotothiki.app`) | `packaging/macos/build_app.sh` | a Mac with Apple Silicon |
+| `Fotothiki-<version>-windows-x64-setup.exe` | `packaging\windows\build.ps1` | Windows 10/11 x64 |
 | `Fotothiki-<version>-android-arm64.apk` | `mobile/app/build.sh -Pabis=arm64-v8a assembleRelease`, then copy `app-arm64-v8a-release.apk` under this name | the Linux machine that holds the signing key |
 | `SHA256SUMS` | each build script adds only its own lines | next to the artifacts |
 
-Python packages in the app bundles are pinned in `packaging/constraints.txt` (both scripts install with
+Python packages in the app bundles are pinned in `packaging/constraints.txt` (all build scripts install with
 `-c packaging/constraints.txt`). Change them on purpose, together with a test run.
 
 ### Wheel and sdist
@@ -70,6 +71,36 @@ The result is ad-hoc signed only. The minimum macOS version is taken from the Py
 Homebrew Python is built for one macOS version and will not load on an older one), so build on the oldest
 macOS you want to support. Without the steps below, users must open the app once and then use
 System Settings > Privacy & Security > Open Anyway (or `xattr -dr com.apple.quarantine Fotothiki.app`).
+
+### Windows installer (x64)
+
+Needs Python 3.13 and Inno Setup 6 (`winget install JRSoftware.InnoSetup`; `ISCC.exe` is found in PATH, in
+`%LOCALAPPDATA%\Programs\Inno Setup 6` or in `Program Files (x86)\Inno Setup 6`).
+
+```
+powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1   # dist\Fotothiki-<version>-windows-x64-setup.exe + dist\SHA256SUMS line
+```
+
+The script makes a venv in `build\windows\venv` (pinned packages), fetches the face models, runs PyInstaller
+with `packaging/fotothiki.spec` (a folder with `fotothiki.exe`, icon, version resource, long-path manifest) and then
+Inno Setup on `packaging/windows/fotothiki.iss`. Backup and Sync between computers need restic and Unison,
+which come with the installer: `build.ps1` downloads the official builds (the versions and
+SHA-256 checksums are written in the script), checks them and puts `restic.exe` and `unison.exe` next to
+`fotothiki.exe`, with `THIRD-PARTY.txt` and Unison's licence. A new version of either means a new checksum in
+the script. Sync over ssh uses the OpenSSH client that comes with Windows.
+
+The installer is per-user (no administrator rights, `%LOCALAPPDATA%\Programs\Fotothiki`), with a Start menu
+entry, an optional desktop shortcut and an uninstaller. Uninstalling removes only the installed files: settings
+(`%APPDATA%\Fotothiki`), the cache and every photo library stay. Silent install:
+`Fotothiki-<version>-windows-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART`.
+
+The Visual C++ runtime is not installed by the installer: PyInstaller puts `vcruntime140.dll` and the other
+DLLs Python and PySide6 need next to `fotothiki.exe`, and `build.ps1` fails if `vcruntime140.dll` is missing.
+
+The installer is not signed. SmartScreen shows "Windows protected your PC" on first run: click
+"More info", then "Run anyway". To check a download, compare the hash with `SHA256SUMS`:
+`(Get-FileHash Fotothiki-<version>-windows-x64-setup.exe).Hash` must equal the line's hash (case aside).
+Test on a copy of some photos, never a real library.
 
 ## 3. Sign and notarize the macOS app **[owner]**
 
@@ -118,6 +149,7 @@ GitHub release (the repository at `https://github.com/sasmargianakis/fotothiki`)
 git push origin main v<version>
 gh release create v<version> --repo sasmargianakis/fotothiki --title "Fotothiki <version>" --notes-file NOTES.md \
     dist/Fotothiki-<version>-x86_64.AppImage dist/Fotothiki-<version>-macOS-arm64.zip \
+    dist/Fotothiki-<version>-windows-x64-setup.exe \
     dist/fotothiki-<version>-py3-none-any.whl dist/fotothiki-<version>.tar.gz dist/SHA256SUMS
 ```
 

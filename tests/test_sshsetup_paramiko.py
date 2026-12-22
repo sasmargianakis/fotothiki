@@ -1,8 +1,10 @@
 """SSH setup without OpenSSH, using only the in-process loopback server."""
 import logging
+import os
 import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import paramiko
@@ -12,6 +14,17 @@ import sftp_fake
 from fotothiki.core import sshsetup as ssh
 
 PASSWORD = "secret-marker"
+
+
+def _who_can_open(path) -> list[str]:
+    """Windows: the accounts in the file's ACL, as ``icacls`` lists them, user names only and in lower case."""
+    out = subprocess.run(["icacls", str(path)], capture_output=True, text=True).stdout
+    names = []
+    for line in out.splitlines():
+        line = line.replace(str(path), "").strip()
+        if ":(" in line:
+            names.append(line.split(":(")[0].split("\\")[-1].lower())
+    return names
 TOOLS = ssh._tool
 
 
@@ -62,14 +75,17 @@ def test_create_and_reuse(tmp_path, monkeypatch):
     monkeypatch.setattr(ssh.socket, "gethostname", lambda: "phone.example")
     line = ssh.ensure_key(path)
     assert line.startswith("ssh-ed25519 ") and line.endswith(" fotothiki@phone")
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    if sys.platform != "win32":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    else:  # Windows has no permission bits: the key is readable by the current user only (ACL)
+        assert _who_can_open(path) == [os.environ["USERNAME"].lower()]
     before = path.read_bytes()
     path.with_suffix(".pub").unlink()
     monkeypatch.setattr(ssh.socket, "gethostname", lambda: "renamed")
     assert ssh.ensure_key(path) == line
     assert path.read_bytes() == before
     assert path.with_suffix(".pub").read_text() == line + "\n"
-    if shutil.which("ssh-keygen"):
+    if shutil.which("ssh-keygen"):  # Windows OpenSSH refuses a key file others can read: it must read this one
         assert subprocess.check_output(["ssh-keygen", "-y", "-f", path], text=True).strip() == line
 
 
@@ -137,8 +153,9 @@ def test_install_and_login(server, old, caplog):
     assert fake.login_attempts == 3
     ssh.test_connection(target)
     ssh.install_key(target, PASSWORD)
-    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
-    assert stat.S_IMODE(keys.stat().st_mode) == 0o600
+    if sys.platform != "win32":  # Windows has no permission bits
+        assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+        assert stat.S_IMODE(keys.stat().st_mode) == 0o600
     assert keys.read_bytes() == old + (b"\n" if old else b"") + line.encode() + b"\n"
     assert ssh.remote_listing(target, ".ssh") == ["authorized_keys"]
     assert ssh.remote_listing(target, "absent") == []

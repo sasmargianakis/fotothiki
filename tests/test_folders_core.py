@@ -1,8 +1,10 @@
 import errno
 import os
+import sys
 from pathlib import Path
 
 import pytest
+from link_support import is_link, link_dir, unreadable
 
 from fotothiki.core import folders
 from fotothiki.core.backup_config import BackupConfig, FolderRef, FolderStats
@@ -17,7 +19,7 @@ def touch(path: Path, data: bytes = b"x") -> Path:
 
 
 def tree(folder: Path) -> dict[str, bytes]:
-    return {str(p.relative_to(folder)): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file()}
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file()}
 
 
 @pytest.mark.parametrize("name, ok", [
@@ -240,7 +242,11 @@ def test_a_folder_already_named_like_the_staging_one_is_never_touched(tmp_path, 
     touch(tmp_path / "c" / "x.jpg", b"x")
     theirs2 = tmp_path / "b" / ("c" + folders.PART_SUFFIX)
     touch(theirs2 / "mine.txt", b"keep")
-    (tmp_path / "c" / "l").symlink_to("x.jpg")
+    if sys.platform == "win32":  # a junction is a link the copy refuses, as a symlink the destination cannot hold
+        touch(tmp_path / "c" / "real" / "y.jpg")
+        link_dir(tmp_path / "c" / "l", tmp_path / "c" / "real")
+    else:
+        (tmp_path / "c" / "l").symlink_to("x.jpg")
 
     def no_symlink(*args, **kwargs):
         raise OSError(errno.EPERM, "no")
@@ -257,12 +263,10 @@ def test_an_unreadable_subfolder_fails_the_move(tmp_path, monkeypatch):
     touch(tmp_path / "a" / "1.jpg", b"1")
     touch(tmp_path / "a" / "locked" / "2.jpg", b"2")
     (tmp_path / "b").mkdir()
-    locked = tmp_path / "a" / "locked"
-    locked.chmod(0)
-    try:
+    # on Windows a folder cannot be made unreadable like that: a file another program holds open is the same promise
+    locked = tmp_path / "a" / ("locked/2.jpg" if sys.platform == "win32" else "locked")
+    with unreadable(locked):
         result = move_folder(tmp_path / "a", tmp_path / "b" / "a")
-    finally:
-        locked.chmod(0o755)
     assert not result.moved and result.error
     assert tree(tmp_path / "a") == {"1.jpg": b"1", "locked/2.jpg": b"2"}
     assert list((tmp_path / "b").iterdir()) == []
@@ -276,13 +280,13 @@ def test_cross_drive_move_refuses_a_linked_root_without_touching_its_collection(
     touch(collection / "day" / ".fotothiki" / "x.jpg.json", b"edits")
     before = tree(collection)
     link = tmp_path / "Trips"
-    link.symlink_to(collection)
+    link_dir(link, collection)
     dest = tmp_path / "dest"
     dest.mkdir()
     seen = []
     result = move_folder(link, dest / link.name, progress=lambda d, t: seen.append(d))
     assert tree(collection) == before
-    assert link.is_symlink() and link.samefile(collection)
+    assert is_link(link) and link.samefile(collection)
     assert not result.moved and "symbolic link" in result.error
     assert seen == [] and list(dest.iterdir()) == []
 
@@ -290,7 +294,7 @@ def test_cross_drive_move_refuses_a_linked_root_without_touching_its_collection(
 def test_folder_progress_does_not_count_through_a_linked_root(tmp_path):
     touch(tmp_path / "collection" / "x.jpg")
     link = tmp_path / "Trips"
-    link.symlink_to(tmp_path / "collection")
+    link_dir(link, tmp_path / "collection")
     assert folders.count_files(link) == 0
 
 
@@ -312,7 +316,7 @@ def test_source_replaced_at_publication_is_left_alone(tmp_path, monkeypatch, as_
         replacement = touch(other / "x.jpg", b"two")
         os.utime(replacement, ns=(mtime, mtime))
         if as_link:
-            source.symlink_to(other)
+            link_dir(source, other)
 
     monkeypatch.setattr(folders.os, "rename", replace_root)
     result = move_folder(source, target)
@@ -332,14 +336,15 @@ def test_cleanup_does_not_follow_a_subfolder_replaced_by_a_link(tmp_path, monkey
 
     def replace_day(done, total):
         os.replace(source / "day", tmp_path / "old")
-        (source / "day").symlink_to(other.parent)
+        link_dir(source / "day", other.parent)
 
     result = move_folder(source, target, progress=replace_day)
     assert result.moved and result.left_behind
-    assert (source / "day").is_symlink() and other.read_bytes() == b"two"
+    assert is_link(source / "day") and other.read_bytes() == b"two"
     assert (target / "day" / "x.jpg").read_bytes() == b"one"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="A copy across drives does not carry links on Windows; it refuses them (see the junction test below)")
 def test_symlinks_arrive_as_symlinks(tmp_path, monkeypatch):
     cross_device(monkeypatch)
     touch(tmp_path / "a" / "real" / "x.jpg", b"x")
@@ -354,6 +359,7 @@ def test_symlinks_arrive_as_symlinks(tmp_path, monkeypatch):
     assert (new / "real" / "x.jpg").read_bytes() == b"x" and not (new / "real").is_symlink()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows copies no links at all: the junction test below holds the same promise")
 def test_a_destination_that_cannot_hold_symlinks_fails_the_move(tmp_path, monkeypatch):
     cross_device(monkeypatch)
     touch(tmp_path / "a" / "x.jpg", b"x")
@@ -367,6 +373,20 @@ def test_a_destination_that_cannot_hold_symlinks_fails_the_move(tmp_path, monkey
     result = move_folder(tmp_path / "a", tmp_path / "b" / "a")
     assert not result.moved and "symbolic link" in result.error
     assert (tmp_path / "a" / "x.jpg").read_bytes() == b"x" and (tmp_path / "a" / "link").is_symlink()
+    assert list((tmp_path / "b").iterdir()) == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only: a junction cannot be copied")
+def test_a_junction_in_the_folder_fails_the_move_and_nothing_behind_it_is_touched(tmp_path, monkeypatch):
+    cross_device(monkeypatch)
+    touch(tmp_path / "a" / "x.jpg", b"x")
+    touch(tmp_path / "behind" / "y.jpg", b"y")
+    link_dir(tmp_path / "a" / "link", tmp_path / "behind")
+    (tmp_path / "b").mkdir()
+    result = move_folder(tmp_path / "a", tmp_path / "b" / "a")
+    assert not result.moved and "junction" in result.error
+    assert (tmp_path / "a" / "x.jpg").read_bytes() == b"x" and is_link(tmp_path / "a" / "link")
+    assert tree(tmp_path / "behind") == {"y.jpg": b"y"}
     assert list((tmp_path / "b").iterdir()) == []
 
 

@@ -11,6 +11,7 @@ Every method may be called from any thread.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 from collections.abc import Sequence
@@ -239,7 +240,7 @@ class FaceIndex:
 
     def relink_folder(self, old: Path, new: Path) -> None:
         """A folder was renamed or moved: every photo below it follows."""
-        prefix = str(old).rstrip("/") + "/"
+        prefix = str(old).rstrip(os.sep) + os.sep
         with self._lock:
             rows = self._db.execute("SELECT path FROM photos WHERE substr(path, 1, ?) = ?",
                                     (len(prefix), prefix)).fetchall()
@@ -253,7 +254,7 @@ class FaceIndex:
 
     def prune(self, present: set[str], roots: list[Path]) -> int:
         """Drop the photos below ``roots`` that are not in ``present`` (they are gone from the disk)."""
-        prefixes = [str(r).rstrip("/") + "/" for r in roots]
+        prefixes = [str(r).rstrip(os.sep) + os.sep for r in roots]
         with self._lock:
             paths = [p for (p,) in self._db.execute("SELECT path FROM photos").fetchall()]
         gone = [p for p in paths if p not in present and any(p.startswith(pre) for pre in prefixes)]

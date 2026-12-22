@@ -23,3 +23,18 @@ def system_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     if extra:
         env.update(extra)
     return env
+
+
+def hidden_window() -> dict:
+    """``subprocess`` keyword arguments that keep a console program from opening a window on Windows.
+
+    Empty elsewhere, so a call written ``subprocess.run(..., **hidden_window())`` is the same call on Linux
+    and macOS."""
+    if sys.platform != "win32":
+        return {}
+    import subprocess
+
+    info = subprocess.STARTUPINFO()
+    info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    info.wShowWindow = 0  # SW_HIDE
+    return {"creationflags": subprocess.CREATE_NO_WINDOW, "startupinfo": info}

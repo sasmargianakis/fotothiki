@@ -20,6 +20,7 @@ from .develop import EditSettings, build_local_model, local_luminance, render, r
 from .library import is_raw
 from .paths import cache_dir
 from .sidecar import settings_token
+from . import fsutil
 
 THUMB_PX = 720
 JPEG_QUALITY = 85
@@ -202,10 +203,10 @@ def ensure_thumbnail(photo_path: Path, mtime_ns: int, size: int, settings: EditS
     try:
         with os.fdopen(fd, "wb") as handle:
             image.save(handle, "JPEG", quality=JPEG_QUALITY)
-        os.replace(tmp_name, target)
+        fsutil.replace(tmp_name, target)
     except BaseException:
         try:
-            os.unlink(tmp_name)
+            fsutil.remove_file(tmp_name)
         except OSError:
             pass
         raise

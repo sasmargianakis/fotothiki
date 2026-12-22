@@ -21,9 +21,16 @@ def cache_dir() -> Path:
     return path
 
 
+def _windows_base(variable: str, *fallback: str) -> Path:
+    value = os.environ.get(variable)
+    return Path(value) if value else Path.home().joinpath(*fallback)
+
+
 def default_cache_dir() -> Path:
     """The platform's cache folder for this app (nothing is created)."""
-    if sys.platform == "darwin":
+    if sys.platform == "win32":
+        path = _windows_base("LOCALAPPDATA", "AppData", "Local") / "Fotothiki" / "Cache"
+    elif sys.platform == "darwin":
         path = Path.home() / "Library" / "Caches" / "fotothiki"
     else:
         base = os.environ.get("XDG_CACHE_HOME")
@@ -45,9 +52,16 @@ def config_dir() -> Path:
 
 def default_config_dir() -> Path:
     """The platform's settings folder for this app (nothing is created)."""
-    if sys.platform == "darwin":
+    if sys.platform == "win32":
+        path = _windows_base("APPDATA", "AppData", "Roaming") / "Fotothiki"
+    elif sys.platform == "darwin":
         path = Path.home() / "Library" / "Application Support" / "fotothiki"
     else:
         base = os.environ.get("XDG_CONFIG_HOME")
         path = (Path(base) if base else Path.home() / ".config") / "fotothiki"
     return path
+
+
+def settings_ini() -> Path:
+    """The Qt settings file used on Windows (an ini file instead of the registry)."""
+    return config_dir() / "settings.ini"

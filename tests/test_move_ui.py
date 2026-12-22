@@ -533,7 +533,7 @@ def test_grid_drag_carries_every_selected_photo(qapp, state, tmp_path):
     paths = [folder / "IMG_1.jpg", folder / "IMG_2.jpg", folder / "IMG_3.jpg", folder / "IMG_4.jpg"]
     drag_object = grid.build_drag(paths)
     mime = drag_object.mimeData()
-    assert [u.toLocalFile() for u in mime.urls()] == [str(p) for p in paths]
+    assert [Path(u.toLocalFile()) for u in mime.urls()] == paths
     from fotothiki.ui.photo_grid import photos_from_mime
 
     assert photos_from_mime(mime) == paths

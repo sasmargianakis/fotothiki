@@ -27,6 +27,7 @@ from .library import IMAGE_EXTENSIONS
 from .move import publish_new
 from .paths import config_dir
 from .proc import system_env
+from . import fsutil
 
 LAYOUT_YEAR_DAY = "year_day"
 LAYOUT_DAY = "day"
@@ -272,8 +273,8 @@ class Ledger:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_name(self.path.name + ".tmp")
             data = {"version": 2, "imported": sorted(self._keys), "digests": {k: self._digests[k] for k in sorted(self._digests)}}
-            tmp.write_text(json.dumps(data), encoding="utf-8")
-            os.replace(tmp, self.path)
+            tmp.write_text(json.dumps(data), encoding="utf-8", newline="\n")
+            fsutil.replace(tmp, self.path)
             self._dirty = False
 
 
@@ -476,6 +477,13 @@ class ImportReport:
 Progress = Callable[[int, int, int, int, Path], None]
 
 
+def _discard(path: Path) -> None:
+    try:
+        fsutil.remove_file(path)
+    except FileNotFoundError:
+        pass
+
+
 def _copy_one(src: Path, target: Path, cancel: threading.Event, on_bytes: Callable[[int], None]) -> bool:
     """Copy ``src`` to ``target`` through a temporary name. False when cancelled (nothing is left behind).
     A target that exists, or appears while copying, is never overwritten: FileExistsError, temp file removed.
@@ -498,7 +506,7 @@ def _copy_one(src: Path, target: Path, cancel: threading.Event, on_bytes: Callab
                 fout.write(chunk)
                 on_bytes(len(chunk))
         if cancel.is_set():
-            tmp.unlink(missing_ok=True)
+            _discard(tmp)
             return False
         shutil.copystat(src, tmp)  # keeps the modification time
         try:  # fails if something took the name while we were copying
@@ -508,7 +516,7 @@ def _copy_one(src: Path, target: Path, cancel: threading.Event, on_bytes: Callab
         return True
     except BaseException:
         try:
-            tmp.unlink(missing_ok=True)
+            _discard(tmp)
         except OSError:
             pass
         raise
@@ -602,6 +610,8 @@ def eject_card(mount: Path, platform: str | None = None, run=subprocess.run) -> 
 
     platform = platform or sys.platform
     mount = Path(mount)
+    if platform == "win32":
+        return False, EJECT_HINT_WINDOWS
     try:
         if platform == "darwin":
             return _run(["diskutil", "eject", str(mount)], run)
@@ -622,6 +632,10 @@ def eject_card(mount: Path, platform: str | None = None, run=subprocess.run) -> 
     except Exception as exc:  # whatever happens, the caller shows a message
         return False, str(exc) or type(exc).__name__
     return False, "Ejecting is not supported on this system"
+
+
+# Windows has no eject here: the owner uses the taskbar's Safely Remove Hardware.
+EJECT_HINT_WINDOWS = "Use Safely Remove Hardware in the taskbar before taking the card out."
 
 
 # ---------------------------------------------------------------------------------------------

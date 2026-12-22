@@ -1,8 +1,10 @@
 import os
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
+from link_support import link_dir
 
 from fotothiki.core import held
 from fotothiki.core.held import HeldError
@@ -210,10 +212,13 @@ def test_a_link_in_the_holding_folder_is_removed_not_followed(tmp_path):
     keep = put(photos / "Trip" / "a.ARW", "precious")
     root = tmp_path / "lib"
     hold(root, "2026-11-01_100000", "real.ARW")
-    os.symlink(photos, root / ".fotothiki-held" / "2026-11-01_100000" / "link-to-photos")
-    os.symlink(keep, root / ".fotothiki-held" / "2026-11-01_100000" / "link-to-file")
+    link_dir(root / ".fotothiki-held" / "2026-11-01_100000" / "link-to-photos", photos)
+    links = 1
+    if sys.platform != "win32":  # a link to a file needs a privilege on Windows; the link to a folder (a junction) is there
+        os.symlink(keep, root / ".fotothiki-held" / "2026-11-01_100000" / "link-to-file")
+        links = 2
     count, _size = held.expire(root, 30, NOW)
-    assert count == 3
+    assert count == 1 + links
     assert keep.read_text() == "precious" and (photos / "Trip").is_dir()
     assert held.batches(root) == []
 
@@ -223,7 +228,7 @@ def test_a_batch_that_is_a_link_is_ignored_and_never_followed(tmp_path):
     keep = put(photos / "a.ARW", "precious")
     root = tmp_path / "lib"
     (root / ".fotothiki-held").mkdir(parents=True)
-    os.symlink(photos, root / ".fotothiki-held" / "2020-01-01_000000")
+    link_dir(root / ".fotothiki-held" / "2020-01-01_000000", photos)
     assert held.batches(root) == []
     assert held.expire(root, 1, NOW) == (0, 0)
     assert held.empty(root) == (0, 0)
@@ -239,7 +244,7 @@ def test_a_holding_folder_that_is_a_link_is_never_touched(tmp_path):
     keep = put(batch / "a.ARW", "precious")
     root = tmp_path / "lib"
     root.mkdir()
-    os.symlink(photos, root / ".fotothiki-held")
+    link_dir(root / ".fotothiki-held", photos)
     assert held.expire(root, 1, NOW) == (0, 0)
     assert held.empty(root) == (0, 0)
     assert held.stats(root) == (0, 0) and held.batches(root) == []
@@ -256,7 +261,7 @@ def test_incoming_that_is_a_link_is_not_sealed_or_followed(tmp_path):
     keep = put(photos / "a.ARW", "precious")
     root = tmp_path / "lib"
     (root / ".fotothiki-held").mkdir(parents=True)
-    os.symlink(photos, root / ".fotothiki-held" / "incoming")
+    link_dir(root / ".fotothiki-held" / "incoming", photos)
     assert held.seal(root, NOW) is None
     assert held.stats(root) == (0, 0)
     held.empty(root)  # removes the link itself
@@ -279,6 +284,7 @@ def test_parse_wc_skips_totals_and_strips_dot_slash():
     assert held.parse_wc(text) == [("a/b c.ARW", 12), ("incoming/x.jpg", 5), ("2026-12-06_224105/total", 30)]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Needs a POSIX shell (sh) to stand in for the other computer")
 def test_remote_helpers_through_a_local_shell(tmp_path):
     root = tmp_path / "my lib"  # a space: the quoting has to hold
     held.ensure_held(local_shell, root)

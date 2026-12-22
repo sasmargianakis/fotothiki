@@ -32,7 +32,7 @@ def paths() -> list[str]:
     out: list[str] = []
     for path in found:
         real = os.path.realpath(path)
-        if real not in out:
+        if os.path.normcase(real) not in (os.path.normcase(seen) for seen in out):  # no-op case fold on POSIX
             out.append(real)
     return out
 
@@ -56,7 +56,7 @@ def inside(root: Path | str) -> list[str]:
     real = os.path.realpath(root)
     found = []
     for path in paths():
-        if path != real and _within(path, real):
+        if os.path.normcase(path) != os.path.normcase(real) and _within(path, real):
             found.append(os.path.abspath(os.path.join(root, os.path.relpath(path, real))))
     return found
 

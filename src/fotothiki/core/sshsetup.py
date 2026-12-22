@@ -14,13 +14,15 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .paths import config_dir
-from .proc import system_env
+from .proc import hidden_window, system_env
+from . import fsutil
 
 TIMEOUT = 60  # seconds for any single ssh/sftp/keygen call
 _AUTHORIZED_KEYS = ".ssh/authorized_keys"
@@ -138,16 +140,22 @@ class SshTarget:
 # ---------------------------------------------------------------------------
 # Pure helpers (no process, no disk): easy to test
 # ---------------------------------------------------------------------------
+def _ssh_path(path: Path) -> str:
+    """A path as ssh is given it. On Windows with forward slashes: ssh reads a backslash inside the quotes of an
+    option as an escape, and Windows OpenSSH reads either slash as a separator."""
+    return path.as_posix() if sys.platform == "win32" else str(path)
+
+
 def _known_hosts_option(target: SshTarget) -> str:
     # ssh splits this option's value on spaces (it may list several files), and on macOS the settings
     # folder is under "Application Support", so the path has to be quoted inside the value.
-    return f'UserKnownHostsFile="{target.known_hosts}"'
+    return f'UserKnownHostsFile="{_ssh_path(target.known_hosts)}"'
 
 
 def ssh_options(target: SshTarget, *, batch: bool = True) -> list[str]:
     """Options shared by sftp and restic's ssh: our key only, our known_hosts, no prompts."""
     return [
-        "-i", str(target.key_file),
+        "-i", _ssh_path(target.key_file),
         "-o", "IdentitiesOnly=yes",
         "-o", _known_hosts_option(target),
         "-o", "StrictHostKeyChecking=yes",
@@ -248,8 +256,31 @@ def _explain(stderr: str, *, password: bool = False) -> str:
 # ---------------------------------------------------------------------------
 # Processes
 # ---------------------------------------------------------------------------
+def windows_openssh_dir() -> Path | None:
+    """Windows' own OpenSSH (an optional feature that is on by default). Looked at before PATH: a Git or PuTTY
+    ``ssh`` further along it must never be the one that holds this app's key and known_hosts."""
+    root = os.environ.get("SystemRoot") or r"C:\Windows"
+    folder = Path(root) / "System32" / "OpenSSH"
+    return folder if (folder / "ssh.exe").is_file() else None
+
+
 def _tool(name: str) -> str | None:
+    if sys.platform == "win32":
+        folder = windows_openssh_dir()
+        if folder is not None and (folder / f"{name}.exe").is_file():
+            return str(folder / f"{name}.exe")
     return shutil.which(name)
+
+
+def ssh_program() -> str:
+    """The ``ssh`` to start: Windows' own OpenSSH on Windows, else whatever ``ssh`` PATH finds."""
+    return (_tool("ssh") or "ssh") if sys.platform == "win32" else "ssh"
+
+
+def _cli_sftp() -> bool:
+    """Whether the ``sftp`` program is used. Never on Windows: its password helper is a shell script, so the
+    in-process client (paramiko) does the same work there."""
+    return sys.platform != "win32" and bool(_tool("sftp"))
 
 
 def _run(
@@ -271,6 +302,7 @@ def _run(
             text=True,
             timeout=TIMEOUT,
             env=env if env is not None else system_env(),
+            **hidden_window(),
         )
     except subprocess.TimeoutExpired:
         raise SshError("The server did not answer in time.") from None
@@ -323,7 +355,7 @@ def _python_key(key_file: Path, pub: Path) -> str:
             comment = f"fotothiki@{_short_hostname()}"
             pem = key.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.OpenSSH, ser.NoEncryption())
             contents = _openssh_comment(pem, comment)
-            with os.fdopen(os.open(key_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as stream:
+            with os.fdopen(os.open(key_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY | fsutil.O_BINARY, 0o600), "wb") as stream:
                 stream.write(contents)
         else:
             pem = key_file.read_bytes()
@@ -332,14 +364,42 @@ def _python_key(key_file: Path, pub: Path) -> str:
         public = key.public_key().public_bytes(ser.Encoding.OpenSSH, ser.PublicFormat.OpenSSH)
         line = f"{public.decode()} {comment}".rstrip()
         if not pub.exists() or pub.read_bytes().strip() != line.encode():
-            pub.write_text(line + "\n", encoding="utf-8")
+            pub.write_text(line + "\n", encoding="utf-8", newline="\n")
         return line
     except Exception:
         raise SshError("Could not create the SSH key." if creating else "Could not read the SSH key.") from None
 
 
+def protect_key(key_file: Path) -> bool:
+    """Windows: leave the key file readable by the current user only (``icacls``), which is what Windows
+    OpenSSH insists on (it refuses a key that others can read). The POSIX counterpart is the 0600 it is made
+    with. True when the file is as private as that; False when it could not be done (then ssh says so itself)."""
+    if sys.platform != "win32":
+        return True
+    name = os.environ.get("USERNAME")
+    if not name or not key_file.exists():
+        return False
+    domain = os.environ.get("USERDOMAIN")
+    account = f"{domain}\\{name}" if domain else name
+    try:
+        proc = subprocess.run(
+            ["icacls", str(key_file), "/inheritance:r", "/grant:r", f"{account}:F"],
+            capture_output=True, text=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL, env=system_env(),
+            **hidden_window(),
+        )  # fmt: skip
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return proc.returncode == 0
+
+
 def ensure_key(key_file: Path) -> str:
     """Create an ed25519 key without passphrase if missing; return the public key line."""
+    line = _ensure_key(key_file)
+    protect_key(key_file)
+    return line
+
+
+def _ensure_key(key_file: Path) -> str:
     pub = Path(str(key_file) + ".pub")
     if not key_file.parent.exists():
         key_file.parent.mkdir(parents=True, mode=0o700)  # private from the start; ssh-keygen makes the key 0600
@@ -356,7 +416,7 @@ def ensure_key(key_file: Path) -> str:
         proc = _run(["ssh-keygen", "-y", "-f", str(key_file)])
         if proc.returncode != 0 or not proc.stdout.strip():
             raise SshError("Could not read the SSH key.")
-        pub.write_text(proc.stdout.strip() + "\n", encoding="utf-8")
+        pub.write_text(proc.stdout.strip() + "\n", encoding="utf-8", newline="\n")
     return pub.read_text(encoding="utf-8").strip()
 
 
@@ -400,8 +460,8 @@ def _same_host(line: str, label: str) -> bool:
 def _write_known_hosts(target: SshTarget, lines: list[str]) -> None:
     target.known_hosts.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.known_hosts.with_name(target.known_hosts.name + ".tmp")
-    tmp.write_text("".join(ln + "\n" for ln in lines), encoding="utf-8")
-    os.replace(tmp, target.known_hosts)
+    tmp.write_text("".join(ln + "\n" for ln in lines), encoding="utf-8", newline="\n")
+    fsutil.replace(tmp, target.known_hosts)
 
 
 def _other_hosts(target: SshTarget) -> list[str]:
@@ -553,7 +613,7 @@ def _sftp(
     try:
         os.chmod(tmpdir, 0o700)
         helper = tmpdir / "askpass.sh"
-        helper.write_text(_askpass_script(), encoding="utf-8")
+        helper.write_text(_askpass_script(), encoding="utf-8", newline="\n")
         os.chmod(helper, 0o700)
         env = system_env()
         env.update(
@@ -570,7 +630,7 @@ def _sftp(
 def install_key(target: SshTarget, password: str) -> None:
     """Add our public key to the server's ``.ssh/authorized_keys``, keeping any other keys there."""
     public_key = ensure_key(target.key_file)
-    if not _tool("sftp"):
+    if not _cli_sftp():
         with _session(target, password) as client:
             try:
                 client.stat(".ssh")
@@ -612,7 +672,7 @@ def install_key(target: SshTarget, password: str) -> None:
         merged = _merge_authorized_keys(existing, public_key)
         if merged == existing:
             return
-        local.write_text(merged, encoding="utf-8", errors="surrogateescape")
+        local.write_text(merged, encoding="utf-8", errors="surrogateescape", newline="\n")
         second = _sftp(
             target,
             f"put {_q(local)} {_AUTHORIZED_KEYS}\nchmod 600 {_AUTHORIZED_KEYS}\n",
@@ -626,7 +686,7 @@ def install_key(target: SshTarget, password: str) -> None:
 
 def test_connection(target: SshTarget) -> None:
     """Log in with the key only; raises SshError saying what is wrong."""
-    if not _tool("sftp"):
+    if not _cli_sftp():
         with _session(target) as client:
             client.normalize(".")
         return
@@ -641,7 +701,7 @@ test_connection.__test__ = False  # type: ignore[attr-defined]
 
 def remote_listing(target: SshTarget, path: str = ".") -> list[str]:
     """Names inside a remote folder; empty if the folder does not exist."""
-    if not _tool("sftp"):
+    if not _cli_sftp():
         with _session(target) as client:
             try:
                 return client.listdir(path)

@@ -1,3 +1,5 @@
+import contextlib
+import sys
 import os
 import shlex
 import shutil
@@ -10,6 +12,10 @@ import pytest
 
 from fotothiki.core import restic
 from fotothiki.core.restic import Repo, Restic, ResticError
+
+from fake_exe import fake_program
+
+ON_WINDOWS = sys.platform == "win32"
 
 BINARY = restic.find_restic()
 live = pytest.mark.skipif(BINARY is None, reason="restic is not installed")
@@ -29,9 +35,7 @@ def test_parse_version():
 
 
 def _fake_restic(path: Path, version_line: str) -> Path:
-    path.write_text(f"#!/bin/sh\necho '{version_line}'\n")
-    path.chmod(0o755)
-    return path
+    return fake_program(path, sh=f"#!/bin/sh\necho '{version_line}'\n", py=f"print({version_line!r})\n")
 
 
 def test_find_restic_honours_env(tmp_path, monkeypatch):
@@ -74,8 +78,66 @@ def test_sftp_args_round_trip_with_spaces():
     ssh = Path("/Users/me/Library/Application Support/fotothiki/ssh")
     opts = tuple(ssh_options(SshTarget("h", "u", 23, ssh / "id_ed25519", ssh / "known_hosts")))
     repo = Repo("sftp://u@h:23/x", "pw", ssh_options=opts)
-    assert shlex.split(repo.sftp_args()) == list(opts)
+    # Windows writes the paths with forward slashes: OpenSSH reads them the same and a backslash in its quotes is an escape
+    expected = [o.replace("\\", "/") for o in opts] if ON_WINDOWS else list(opts)
+    assert shlex.split(repo.sftp_args()) == expected
     assert any("Application Support" in part for part in shlex.split(repo.sftp_args()))
+
+
+def test_sftp_args_on_windows_use_forward_slashes(monkeypatch):
+    monkeypatch.setattr(restic, "_WINDOWS", True)
+    key = r"C:\Users\me\AppData\Roaming\Fotothiki\ssh\id_ed25519"
+    hosts = r"C:\Users\me\AppData\Roaming\Fotothiki\ssh\known_hosts"
+    opts = ("-i", key, "-o", f'UserKnownHostsFile="{hosts}"', "-o", "StrictHostKeyChecking=yes")
+    parts = shlex.split(Repo("sftp://u@h:23/x", "pw", ssh_options=opts).sftp_args())
+    assert parts == ["-i", key.replace("\\", "/"), "-o",
+                     f'UserKnownHostsFile="{hosts.replace(chr(92), "/")}"', "-o", "StrictHostKeyChecking=yes"]  # fmt: skip
+    assert "\\" not in " ".join(parts)  # nothing in it for ssh to take as an escape
+
+
+@pytest.mark.skipif(not ON_WINDOWS, reason="the window and process-group flags exist only on Windows")
+def test_every_start_hides_the_window_and_runs_have_their_own_process_group(tmp_path, monkeypatch):
+    seen = {}
+
+    def record(name, real):
+        def wrapper(*args, **kwargs):
+            seen[name] = kwargs
+            return real(*args, **kwargs)
+        return wrapper
+
+    fake = _fake_restic(tmp_path / "r", "restic 0.20.0")
+    monkeypatch.setattr(restic.subprocess, "run", record("run", restic.subprocess.run))
+    restic.restic_version(fake)
+    assert seen["run"]["creationflags"] == restic.subprocess.CREATE_NO_WINDOW
+    assert seen["run"]["startupinfo"] is not None
+
+    class Stop(OSError):
+        strerror = "stop"
+
+    def popen(*args, **kwargs):
+        seen["popen"] = kwargs
+        raise Stop()
+
+    r = Restic(Repo(str(tmp_path / "repo"), "pw"), binary=fake)
+    monkeypatch.setattr(restic.subprocess, "Popen", popen)
+    with pytest.raises(ResticError):
+        r._exec(["snapshots"])
+    want = restic.subprocess.CREATE_NO_WINDOW | restic.subprocess.CREATE_NEW_PROCESS_GROUP
+    assert seen["popen"]["creationflags"] == want
+    assert seen["popen"]["startupinfo"] is not None
+
+
+def test_sftp_repository_puts_windows_openssh_first_on_path(tmp_path, monkeypatch):
+    fake = _fake_restic(tmp_path / "r", "restic 0.20.0")
+    ssh_dir = tmp_path / "OpenSSH"
+    monkeypatch.setattr(restic, "_WINDOWS", True)
+    monkeypatch.setattr(restic, "_open_ssh_dir", lambda: ssh_dir)
+    sftp = Restic(Repo("sftp://u@h/x", "pw"), binary=fake)._env()
+    assert sftp["PATH"].split(os.pathsep)[0] == str(ssh_dir)
+    local = Restic(Repo(str(tmp_path / "repo"), "pw"), binary=fake)._env()
+    assert str(ssh_dir) not in local.get("PATH", "").split(os.pathsep)
+    monkeypatch.setattr(restic, "_open_ssh_dir", lambda: None)  # no OpenSSH installed: PATH is left alone
+    assert Restic(Repo("sftp://u@h/x", "pw"), binary=fake)._env().get("PATH") == local.get("PATH")
 
 
 def test_command_line_has_sftp_args_and_no_password(tmp_path):
@@ -101,8 +163,29 @@ def test_parse_time_variants():
     assert restic._parse_time("garbage").year == 1970
 
 
+@pytest.mark.skipif(ON_WINDOWS, reason="Windows has its own form: see the next test")
 def test_exclude_pattern_is_literal():
     assert restic._escape_pattern(Path("/p/[old] a*b")) == "/p/\\[old] a\\*b"
+
+
+def test_exclude_pattern_on_windows(monkeypatch):
+    """A backslash cannot escape anything on Windows: forward slashes, and ``[`` as the class ``[[]``."""
+    monkeypatch.setattr(restic, "_WINDOWS", True)
+    pure = type(Path()) if ON_WINDOWS else __import__("pathlib").PureWindowsPath
+    assert restic._escape_pattern(pure(r"C:\Photos\[old] trip")) == "C:/Photos/[[]old] trip"
+    assert restic._escape_pattern(pure(r"\\nas\share\a b")) == "//nas/share/a b"
+
+
+def test_snapshot_subpath_forms(monkeypatch):
+    """restic names a Windows folder ``/C/Users/me`` in a snapshot and wants forward slashes there."""
+    if not ON_WINDOWS:
+        assert restic.snapshot_subpath(Path("/a/b c")) == "/a/b c"  # untouched elsewhere
+    monkeypatch.setattr(restic, "_WINDOWS", True)
+    assert restic.snapshot_subpath(r"C:\Users\me\Photos 2026") == "/C/Users/me/Photos 2026"
+    assert restic.snapshot_subpath("d:\\") == "/d/"
+    assert restic.snapshot_subpath(r"\\nas\share\2026\trip") == r"/\\nas\share/2026/trip"
+    assert restic.snapshot_subpath(r"\\nas\share") == r"/\\nas\share"
+    assert restic.snapshot_subpath(r"\home\me\photos") == "/home/me/photos"  # a snapshot made on Linux
 
 
 def test_progress_parsing():
@@ -137,7 +220,7 @@ def make_photos(root: Path) -> dict[str, bytes]:
 
 
 def tree(root: Path) -> dict[str, bytes]:
-    return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
 @pytest.fixture
@@ -314,9 +397,11 @@ def test_cancel_during_backup_leaves_repo_usable(r, tmp_path, photos, monkeypatc
 
 def test_cancel_stops_a_silent_process(tmp_path):
     """A restic that prints nothing (a stalled connection) must still be cancellable."""
-    fake = tmp_path / "slow-restic"
-    fake.write_text("#!/bin/sh\n[ \"$1\" = version ] && { echo 'restic 0.20.0'; exit 0; }\nexec sleep 60\n")
-    fake.chmod(0o755)
+    fake = fake_program(
+        tmp_path / "slow-restic",
+        sh="#!/bin/sh\n[ \"$1\" = version ] && { echo 'restic 0.20.0'; exit 0; }\nexec sleep 60\n",
+        py="import sys, time\nif sys.argv[1:2] == ['version']:\n    print('restic 0.20.0')\nelse:\n    time.sleep(60)\n",
+    )
     client = Restic(Repo(str(tmp_path / "r"), "pw"), binary=fake)
     cancel = threading.Event()
     threading.Timer(0.3, cancel.set).start()
@@ -329,12 +414,14 @@ def test_cancel_stops_a_silent_process(tmp_path):
 
 def test_cancel_kills_a_process_that_ignores_sigint(tmp_path, monkeypatch):
     monkeypatch.setattr(restic, "_CANCEL_GRACE", 0.5)
-    fake = tmp_path / "stubborn-restic"
-    fake.write_text(
-        "#!/bin/sh\n[ \"$1\" = version ] && { echo 'restic 0.20.0'; exit 0; }\n"
-        "trap '' INT\nwhile true; do sleep 0.1; done\n"
+    fake = fake_program(
+        tmp_path / "stubborn-restic",
+        sh="#!/bin/sh\n[ \"$1\" = version ] && { echo 'restic 0.20.0'; exit 0; }\n"
+           "trap '' INT\nwhile true; do sleep 0.1; done\n",  # fmt: skip
+        py="import signal, sys, time\nif sys.argv[1:2] == ['version']:\n    print('restic 0.20.0')\n    sys.exit(0)\n"
+           "signal.signal(signal.SIGINT, signal.SIG_IGN)\nsignal.signal(signal.SIGBREAK, signal.SIG_IGN)\n"
+           "while True:\n    time.sleep(0.1)\n",  # fmt: skip
     )
-    fake.chmod(0o755)
     client = Restic(Repo(str(tmp_path / "r"), "pw"), binary=fake)
     cancel = threading.Event()
     threading.Timer(0.3, cancel.set).start()
@@ -344,14 +431,17 @@ def test_cancel_kills_a_process_that_ignores_sigint(tmp_path, monkeypatch):
 
 
 def test_connection_failure_is_classified(tmp_path):
-    fake = tmp_path / "bad-restic"
-    fake.write_text(
-        "#!/bin/sh\n[ \"$1\" = version ] && { echo 'restic 0.20.0'; exit 0; }\n"
-        "echo '{\"message_type\":\"exit_error\",\"code\":1,\"message\":\"Fatal: unable to open repository: "
-        "unable to start the sftp session, error: ssh: connect to host x port 23: Operation timed out\"}'\n"
-        "exit 1\n"
+    fake = fake_program(
+        tmp_path / "bad-restic",
+        sh="#!/bin/sh\n[ \"$1\" = version ] && { echo 'restic 0.20.0'; exit 0; }\n"
+           "echo '{\"message_type\":\"exit_error\",\"code\":1,\"message\":\"Fatal: unable to open repository: "
+           "unable to start the sftp session, error: ssh: connect to host x port 23: Operation timed out\"}'\n"
+           "exit 1\n",  # fmt: skip
+        py="import sys\nif sys.argv[1:2] == ['version']:\n    print('restic 0.20.0')\n    sys.exit(0)\n"
+           "print('{\"message_type\":\"exit_error\",\"code\":1,\"message\":\"Fatal: unable to open repository: '\n"
+           "      'unable to start the sftp session, error: ssh: connect to host x port 23: Operation timed out\"}')\n"
+           "sys.exit(1)\n",  # fmt: skip
     )
-    fake.chmod(0o755)
     client = Restic(Repo("sftp://u@x:23/y", "pw"), binary=fake)
     with pytest.raises(ResticError) as err:
         client.snapshots()
@@ -380,17 +470,40 @@ def test_check_passes_and_detects_damage(r, photos):
     assert err.value.code == "failed" and err.value.message
 
 
+@contextlib.contextmanager
+def _unreadable(path: Path):
+    """The file cannot be read by restic while this holds: a chmod bit on Linux, an exclusive open on Windows."""
+    if not ON_WINDOWS:
+        if os.geteuid() == 0:
+            pytest.skip("root can read everything")
+        path.chmod(0)
+        try:
+            yield
+        finally:
+            path.chmod(0o644)
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                   wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.CreateFileW(str(path), 0x80000000, 0, None, 3, 0x80, None)  # read, share nothing, open existing
+    assert handle not in (None, wintypes.HANDLE(-1).value), ctypes.WinError(ctypes.get_last_error())
+    try:
+        yield
+    finally:
+        kernel.CloseHandle(handle)
+
+
 @live
 def test_unreadable_file_is_a_warning(r, photos):
-    if os.geteuid() == 0:
-        pytest.skip("root can read everything")
     secret = photos / "locked.jpg"
     secret.write_bytes(b"x" * 100)
-    secret.chmod(0)
-    try:
+    with _unreadable(secret):
         result = r.backup(photos, run_id="r1")
-    finally:
-        secret.chmod(0o644)
     assert result.snapshot_id
     assert any("locked.jpg" in w for w in result.warnings)
 
@@ -428,3 +541,39 @@ def test_backup_never_uploads_the_sync_holding_folder(tmp_path):
         tool.backup(tmp_path / "photos", run_id="r1")
     args = seen["args"]
     assert ".fotothiki-held" in [args[i + 1] for i, a in enumerate(args) if a == "--exclude"]
+
+
+@pytest.mark.skipif(not ON_WINDOWS, reason="the Windows way of keeping the computer awake")
+def test_windows_keep_awake_lives_as_long_as_it_is_asked_to():
+    awake = restic.start_keep_awake(os.getpid())
+    assert awake is not None and awake.poll() is None  # the thread that holds the request is running
+    awake.terminate()
+    assert awake.poll() == 0  # it cleared the request again and ended
+
+
+@pytest.mark.skipif(not ON_WINDOWS, reason="the Windows way of keeping the computer awake")
+def test_windows_keep_awake_ends_with_the_process_it_watches(tmp_path):
+    import subprocess
+
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(1)"])
+    awake = restic.start_keep_awake(child.pid)
+    assert awake.poll() is None
+    child.wait()
+    awake.wait(10)  # looks at the process every two seconds
+    assert awake.poll() == 0
+
+
+def test_the_restic_search_on_windows_looks_next_to_the_app(tmp_path, monkeypatch):
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "restic.exe").write_bytes(b"x")
+    monkeypatch.setattr(restic, "_WINDOWS", True)
+    monkeypatch.delenv("FOTOTHIKI_RESTIC", raising=False)
+    monkeypatch.setattr(restic.shutil, "which", lambda name: None)
+    monkeypatch.setattr(restic, "_usable", lambda p: p.is_file())
+    monkeypatch.setattr(restic.sys, "executable", str(app / "Fotothiki.exe"))
+    assert restic.find_restic() == app / "restic.exe"
+    (app / "restic.exe").unlink()
+    for name in ("LOCALAPPDATA", "USERPROFILE", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"):
+        monkeypatch.setenv(name, str(tmp_path / "none"))
+    assert restic.find_restic() is None

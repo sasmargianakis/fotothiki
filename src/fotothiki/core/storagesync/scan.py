@@ -17,6 +17,7 @@ a file that changed while it was read, so a half-old half-new file never reaches
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import stat as stat_module
@@ -25,13 +26,18 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import neversync, protected
+from .. import fsutil, neversync, protected
 from ..storage.base import CHUNK, BadPath, clean_path
 from . import layout
 
 UNREADABLE = "unreadable"  # could not be listed or looked at: unknown this time
 CLASH = "clash"  # differs from another name only by case or accent form
 BAD_NAME = "bad_name"  # a name the storage cannot hold
+# Windows only: a path from the storage that Windows cannot hold stays on the storage, as a problem the walk
+# never reports (it is not a local path). The code carries the detail after a colon: the reason in words for
+# WINDOWS_NAME, the spelling that is kept here for WINDOWS_CASE.
+WINDOWS_NAME = "windows_name"
+WINDOWS_CASE = "windows_case"
 
 RACY_NS = 3_000_000_000  # a file changed this close to the moment it was checked is checked again next time
 
@@ -55,6 +61,19 @@ class Problem:
     path: str
     code: str
     is_dir: bool = False
+
+
+def stays_on_storage(code: str) -> bool:
+    """Whether a problem's code says "left on the storage because Windows cannot hold it"."""
+    return code.split(":", 1)[0] in (WINDOWS_NAME, WINDOWS_CASE)
+
+
+def why_stays(path: str, code: str) -> str:
+    """The reason a path stays on the storage, in a plain sentence (``code`` as ``stays_on_storage`` knows it)."""
+    kind, _, detail = code.partition(":")
+    if kind == WINDOWS_CASE:
+        return f'it differs only by upper and lower case from "{detail}", and Windows takes both for one name'
+    return detail[:1].upper() + detail[1:] if detail else "Windows cannot hold this name"
 
 
 def fold(path: str) -> str:
@@ -102,6 +121,8 @@ def walk(root: Path | str, *, skip: Iterable[Path | str] = ()) -> Iterator[Found
                 info = os.lstat(full)
             except OSError:
                 info = None
+            if fsutil.WINDOWS and info is not None and fsutil.is_link(full):
+                continue  # a junction or link (lstat shows a junction as a folder): not a photo, never followed
             # What cannot be looked at may be a folder: everything inside it is unknown too, never deleted.
             is_dir = info is None or stat_module.S_ISDIR(info.st_mode)
             try:
@@ -124,7 +145,7 @@ def walk(root: Path | str, *, skip: Iterable[Path | str] = ()) -> Iterator[Found
             seen[key] = name
             yield Found(
                 child, is_dir, 0 if is_dir else info.st_size, info.st_mtime_ns, child_local,
-                0 if is_dir else info.st_ctime_ns,
+                0 if is_dir else change_time(info),
             )  # fmt: skip
             if is_dir:
                 inside.append((child, child_local))
@@ -135,6 +156,13 @@ def is_racy(mtime_ns: int, checked_ns: int) -> bool:
     """True when the file's date is so close to the moment it was looked at that a later change could carry the
     same date (some drives keep dates only to two seconds)."""
     return abs(checked_ns - mtime_ns) < RACY_NS
+
+
+def change_time(info: os.stat_result) -> int:
+    """The change time to remember for a file (see ``same_change``). Windows has none to offer: ``st_ctime`` is
+    the creation time there, which a write does not move, and ``fstat`` and ``lstat`` do not even agree on it.
+    0 means "not known", so on Windows size and date (checked again when close to the check) are what is left."""
+    return 0 if fsutil.WINDOWS else info.st_ctime_ns
 
 
 def same_change(before: int, now: int) -> bool:
@@ -155,8 +183,18 @@ class Reader:
     """
 
     def __init__(self, path: Path | str, *, expect: str = ""):
-        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        flags = os.O_RDONLY | fsutil.O_BINARY | getattr(os, "O_NOFOLLOW", 0)
+        if fsutil.WINDOWS and fsutil.is_link(path):  # O_NOFOLLOW does not exist here: refuse as ELOOP would
+            raise OSError(errno.ELOOP, "A link is not followed.", str(path))
         self._fd = os.open(path, flags)
+        if fsutil.WINDOWS:
+            try:
+                opened, listed = os.fstat(self._fd), os.lstat(path)
+                if (opened.st_ino, opened.st_dev) != (listed.st_ino, listed.st_dev):
+                    raise OSError(errno.ELOOP, "The file changed while it was opened.", str(path))
+            except BaseException:
+                os.close(self._fd)
+                raise
         try:
             info = os.fstat(self._fd)
             if not stat_module.S_ISREG(info.st_mode):
@@ -240,6 +278,9 @@ __all__ = [
     "CLASH",
     "Found",
     "Problem",
+    "WINDOWS_CASE",
+    "WINDOWS_NAME",
+    "change_time",
     "RACY_NS",
     "Reader",
     "UNREADABLE",
@@ -248,5 +289,7 @@ __all__ = [
     "is_racy",
     "is_synced",
     "same_change",
+    "stays_on_storage",
     "walk",
+    "why_stays",
 ]

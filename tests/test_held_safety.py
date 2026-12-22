@@ -6,6 +6,7 @@ import os
 from datetime import datetime
 
 import pytest
+from link_support import link_dir
 
 from fotothiki.core import held
 from fotothiki.core.storage.base import HELD
@@ -228,7 +229,7 @@ def linked_library(tmp_path):
     root, outside = tmp_path / "lib", tmp_path / "outside"
     (root / "2024").mkdir(parents=True)
     outside.mkdir()
-    os.symlink(outside, root / "2024" / "trip")  # 2024/trip -> outside the library
+    link_dir(root / "2024" / "trip", outside)  # 2024/trip -> outside the library
     (outside / "day1").mkdir()  # the destination's own parent is a real folder
     return root, outside
 
@@ -261,7 +262,7 @@ def test_the_storage_sync_puts_nothing_aside_through_a_link_in_its_holding_folde
     outside.mkdir()
     incoming = held.incoming_dir(a.root, held.INCOMING_STORAGE)
     incoming.mkdir(parents=True, exist_ok=True)
-    os.symlink(outside, incoming / "2024")
+    link_dir(incoming / "2024", outside)
     with pytest.raises(Blocked):
         a.engine._held_name("2024/trip/a.jpg")
     assert list(outside.iterdir()) == []

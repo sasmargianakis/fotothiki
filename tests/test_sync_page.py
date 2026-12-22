@@ -1,3 +1,6 @@
+
+import sys
+
 import pytest
 from conftest import wait_until
 from PySide6.QtWidgets import QDialog
@@ -112,6 +115,21 @@ def test_paths_changed_refreshes_the_folder_tree(qapp, state, world, monkeypatch
 # ---------------------------------------------------------------------------------------------
 # The page
 # ---------------------------------------------------------------------------------------------
+def test_the_page_says_on_windows_that_a_sync_is_started_from_this_computer(qapp, world, make_page, monkeypatch):
+    from fotothiki.ui import sync_format
+
+    page = make_page(world)
+    page.refresh()
+    note = sync_format.WINDOWS_START_NOTE
+    assert (note in page.versions_label.text()) == (sys.platform == "win32")  # only where it is true
+    monkeypatch.setattr(sync_format, "start_note", lambda platform=None: note)
+    forced = make_page(world)
+    forced.refresh()
+    assert forced.versions_label.text().endswith(note) and not forced.versions_label.isHidden()
+    assert forced.versions_label.wordWrap()
+    assert not page.versions_label.wordWrap() or sys.platform == "win32"
+
+
 def test_rows_for_three_locations_and_two_pairs(qapp, world, make_page):
     page = make_page(world)
     page.refresh()
@@ -126,7 +144,8 @@ def test_missing_unison_shows_the_problem_and_disables_sync(qapp, world, core, m
     page = make_page(world)
     page.show()
     assert page.tool_card.isVisibleTo(page) and "not installed" in page.tool_label.text()
-    assert "apt install unison" in page.tool_hint.text() or "brew install unison" in page.tool_hint.text()
+    hint = page.tool_hint.text()
+    assert "apt install unison" in hint or "brew install unison" in hint or "winget install" in hint
     assert not any(row.sync_button.isEnabled() for row in page.pair_rows)
 
 

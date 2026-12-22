@@ -120,7 +120,8 @@ class MainActivity : Activity() {
                         (prefs.getBoolean("local", false) || privateLibrary.list()?.isNotEmpty() == true)
                     runOnUiThread {
                         if (!isDestroyed) {
-                            if (saved) viewerHome(true) else viewerSetup()
+                            if (saved && manualUpload != null) showUpload(requireNotNull(manualUpload))
+                            else if (saved) viewerHome(true) else viewerSetup()
                             if (warn) android.app.AlertDialog.Builder(this)
                                 .setTitle("Fotothiki now requires storage")
                                 .setMessage("This version only shows photos on connected storage. " +
@@ -179,6 +180,12 @@ class MainActivity : Activity() {
                 runOnUiThread { message("Could not open the library.") }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == "org.fotothiki.UPLOAD_PROGRESS" && ::viewer.isInitialized)
+            manualUpload?.let { showUpload(it) }
     }
 
     override fun onResume() {

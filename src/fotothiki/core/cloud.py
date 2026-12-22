@@ -16,6 +16,7 @@ import os
 import re
 import threading
 from pathlib import Path
+from . import fsutil
 
 PREVIEW_INDEX = "previews.json"  # in ``previews_dir``: library path -> fingerprint of every photo shown from a preview
 _lock = threading.Lock()
@@ -157,7 +158,7 @@ def only_here_as_previews(folder: Path | str) -> bool:
         return False
     from .library import is_image
 
-    for current, dirs, files in os.walk(folder):
+    for current, dirs, files in fsutil.walk(folder):
         dirs[:] = [d for d in dirs if not d.startswith(".")]
         if any(is_image(Path(name)) for name in files if not name.startswith(".")):
             return False

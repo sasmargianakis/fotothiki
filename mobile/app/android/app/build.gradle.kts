@@ -17,8 +17,8 @@ android {
         manifestPlaceholders["appLabel"] = "Fotothiki"
         minSdk = 29
         targetSdk = 36
-        versionCode = 20300  // major * 10000 + minor * 100 + patch, the desktop's version
-        versionName = "2.3.0"
+        versionCode = 20400  // major * 10000 + minor * 100 + patch, the desktop's version
+        versionName = "2.4.0"
         ndk { abiFilters += abis }  // phones, and the emulator on this computer
     }
     // Release signing comes from the environment (build.sh reads ~/.android/fotothiki-release.env), never from

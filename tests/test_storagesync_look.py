@@ -2,6 +2,8 @@
 the number of changes waiting, progress, the "no" answers to the two big questions, and what is on the storage
 before sync is set up (docs/design/storage-sync.md, sections 9 and 10)."""
 
+import os
+
 import pytest
 
 from fotothiki.core.storage.memory import MemoryStorage
@@ -110,7 +112,7 @@ def test_a_file_changed_since_the_look_is_read_again(tmp_path, storage, monkeypa
     a.write("old.jpg", b"new", when=OLD + 5)  # the same size, another date
     read = counting(monkeypatch)
     a.sync()
-    assert sorted(name.rsplit("/", 1)[-1] for name in read) == ["fresh.jpg", "old.jpg"]
+    assert sorted(os.path.basename(name) for name in read) == ["fresh.jpg", "old.jpg"]
     assert a.questions() == [(CONFLICT, "old.jpg")] and a.files()["old.jpg"] == b"new"
 
 

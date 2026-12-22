@@ -18,6 +18,7 @@ from pathlib import Path
 from .backup_config import FolderRef, make_ref, resolve
 from .paths import config_dir
 from .volumes import Volume, find_volume
+from . import fsutil
 
 DEFAULT_HOLD_DAYS = 30
 MIN_HOLD_DAYS, MAX_HOLD_DAYS = 1, 365
@@ -216,12 +217,12 @@ class SyncConfig:
         path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
                 json.dump(self.to_dict(), f, indent=2)
-            os.replace(tmp, path)
+            fsutil.replace(tmp, path)
         except BaseException:
             try:
-                os.unlink(tmp)
+                fsutil.remove_file(tmp)
             except OSError:
                 pass
             raise

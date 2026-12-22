@@ -113,12 +113,13 @@ app for the list of keyboard shortcuts.
 | Linux, x86_64 | Primary target. AppImage, or install with pip/pipx. |
 | macOS, Apple Silicon | Supported. The released build needs macOS 27 or newer and is **not signed**. |
 | Android 10 or newer, 64-bit ARM | Supported. An APK on the release page, not on Google Play. |
-| Windows | Planned. |
+| Windows 10 and 11, x64 | Supported since 2.4.0. An installer that needs no administrator rights; it is **not signed**. |
 
-Python 3.13 and 3.14 are supported for pip installs. The AppImage and the macOS app carry their own
-Python.
+Python 3.13 and 3.14 are supported for pip installs. The AppImage, the macOS app and the Windows installer
+carry their own Python.
 
-restic, Unison, OpenSSH and `secret-tool` are optional tools that the app does not ship. Each feature that
+restic, Unison, OpenSSH and `secret-tool` are optional tools that the app does not ship, except on Windows,
+where restic and Unison come with the installer. Each feature that
 needs one is unavailable until you install it. See [docs/install.md](docs/install.md).
 
 ## Install

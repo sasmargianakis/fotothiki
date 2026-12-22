@@ -24,6 +24,7 @@ from . import secrets
 from .galleryclient import normalize_address
 from .importer import date_range_text
 from .paths import config_dir
+from . import fsutil
 
 CONFIG_FILE = "galleries.json"
 RECORD_FILE = "shared_galleries.json"
@@ -60,11 +61,14 @@ def _atomic_write(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}-", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             json.dump(data, fh, indent=1, sort_keys=True)
-        os.replace(tmp, path)
+        fsutil.replace(tmp, path)
     except BaseException:
-        Path(tmp).unlink(missing_ok=True)
+        try:
+            fsutil.remove_file(tmp)
+        except FileNotFoundError:
+            pass
         raise
 
 

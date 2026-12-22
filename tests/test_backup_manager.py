@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from backup_support import KeyFlow, fake_host_keys, known_hosts_text
 from conftest import wait_until
+from fake_exe import fake_program
 
 from fotothiki import backup as backup_mod
 from fotothiki.backup import BackupManager, ProbeResult, Run, group_runs
@@ -131,7 +132,7 @@ def test_group_runs_by_run_id_newest_first():
     assert [r.run_id for r in runs] == ["r2", "eeee5", "dddd4", "r1"]
     r1 = runs[-1]
     assert isinstance(r1, Run) and r1.host == "mac"
-    assert [str(s.path) for s in r1.snapshots] == ["/p/a", "/p/b"]
+    assert [s.path for s in r1.snapshots] == [Path("/p/a"), Path("/p/b")]
     assert r1.time.minute == 2  # the run's time is its latest snapshot
     assert len(runs[1].snapshots) == 1  # a snapshot without a run id is a run by itself
 
@@ -185,9 +186,8 @@ def test_restic_problem_messages(make_manager, tmp_path, monkeypatch):
     monkeypatch.setattr(restic_mod, "find_restic", lambda: None)
     m.recheck_tool()
     assert m.restic_problem() == "restic is not installed."
-    fake = tmp_path / "restic"
-    fake.write_text("#!/bin/sh\necho 'restic 0.14.0 compiled'\n")
-    fake.chmod(0o755)
+    fake = fake_program(tmp_path / "restic", sh="#!/bin/sh\necho 'restic 0.14.0 compiled'\n",
+                        py="print('restic 0.14.0 compiled')\n")
     monkeypatch.setattr(restic_mod, "find_restic", lambda: fake)
     changes = collect(m.changed)
     m.recheck_tool()
@@ -408,7 +408,8 @@ def test_full_cycle(qapp, make_manager, tmp_path, repo):
     assert m.state == "running" and not m.can_start()
     result = finish_run(qapp, m)
     assert result.kind == "backup" and result.ok and not result.cancelled, result
-    assert sorted(result.backed_up) == sorted([m.folders()[0].ref.display, m.folders()[1].ref.display])
+    local = [e.ref.display for e in m.folders() if e.ref.path in (photos, other)]  # a home-relative name sorts after a drive's
+    assert sorted(result.backed_up) == sorted(local) and len(local) == 2
     assert result.skipped == ("PHOTOS / Archive",) and result.added > 0
     assert "not connected" in result.message and "PHOTOS / Archive" in result.message
     assert states == ["running", "idle"] and m.state == "idle" and m.last_result is result
@@ -459,7 +460,7 @@ def test_full_cycle(qapp, make_manager, tmp_path, repo):
     assert m.state == "running"
     res = finish_run(qapp, m)
     assert res.kind == "restore" and res.ok, res
-    assert {str(p.relative_to(target)) for p in target.rglob("*") if p.is_file()} == {"a.jpg", "b/b.jpg"}
+    assert {p.relative_to(target).as_posix() for p in target.rglob("*") if p.is_file()} == {"a.jpg", "b/b.jpg"}
     assert (target / "a.jpg").read_bytes() == b"A" * 2000
 
 

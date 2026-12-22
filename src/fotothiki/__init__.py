@@ -1,4 +1,4 @@
-__version__ = "2.3.0"
+__version__ = "2.4.0"
 APP_NAME = "Fotothiki"
 ORG_NAME = "fotothiki"
 LICENSE_ID = "GPL-3.0-or-later"

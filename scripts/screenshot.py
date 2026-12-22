@@ -87,6 +87,9 @@ import time
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if sys.platform == "win32" and os.environ["QT_QPA_PLATFORM"] == "offscreen":
+    # the offscreen platform has no system fonts of its own and draws wide-spaced, clipped text without these
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tests"))  # the fake gallery server lives there
 # QT_SCALE_FACTOR and FOTOTHIKI_CACHE_DIR must be in the environment before Qt / fotothiki read them,
 # so the arguments they come from are peeked at here, ahead of the imports.
@@ -99,6 +102,10 @@ if _pre_args.scale:
 _temp_scratch = tempfile.TemporaryDirectory(prefix="fotothiki-shot-")
 os.environ.setdefault("FOTOTHIKI_CONFIG_DIR", str(Path(_temp_scratch.name) / "config"))
 os.environ.setdefault("FOTOTHIKI_SECRETS_FILE", str(Path(_temp_scratch.name) / "secrets.json"))
+if sys.platform == "win32":  # nothing may reach the real profile: the app-data folders point into the scratch folder too
+    os.environ["APPDATA"] = str(Path(_temp_scratch.name) / "appdata")
+    os.environ["LOCALAPPDATA"] = str(Path(_temp_scratch.name) / "localappdata")
+    os.environ.setdefault("FOTOTHIKI_SETTINGS_FILE", str(Path(_temp_scratch.name) / "settings.ini"))
 _temp_cache = None
 if _pre_args.cache is not None:
     os.environ["FOTOTHIKI_CACHE_DIR"] = str(_pre_args.cache)
@@ -1372,6 +1379,7 @@ def main() -> int:
             # Made-up data only. HOME becomes a temp folder, so "~/Pictures/Photos" is drawn without a
             # real folder, the real library, ssh, Unison or any holding folder ever being looked at.
             os.environ["HOME"] = str(Path(tmp) / "home")
+            os.environ["USERPROFILE"] = os.environ["HOME"]  # Path.home() reads this one on Windows
             (Path(tmp) / "home" / "Pictures" / "Photos").mkdir(parents=True)
             mount = Path(tmp) / "media" / "2TBnvme"
             (mount / "Photos").mkdir(parents=True)

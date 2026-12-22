@@ -1,11 +1,11 @@
+import sys
 """Taking over the other computer's record: comparing, copying, downloading. No Qt, no network."""
 
 import os
 import sqlite3
-import stat
 import threading
 import unicodedata
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath
 
 import pytest
 
@@ -15,7 +15,9 @@ from fotothiki.core.facetags import FaceTag
 from fotothiki.core.library import PhotoInfo
 from fotothiki.core.otherscan import OtherScanError, Source
 
+from fake_exe import fake_program
 from people_support import BOX_A, BOX_B, make_photo, vector
+
 
 THERE = "/home/x/Pictures/Lib"
 SEC = 10**9
@@ -23,7 +25,7 @@ T = 1_700_000_000 * SEC
 
 
 def info(path: Path, size: int = 100, mtime_ns: int = T + 123) -> PhotoInfo:
-    path = Path(path)
+    path = path if isinstance(path, PurePath) else Path(path)  # the other computer's photo: a POSIX path, also on Windows
     return PhotoInfo(path=path, stem=path.stem, format="JPG", mtime_ns=mtime_ns, size=size)
 
 
@@ -36,7 +38,7 @@ def make_other(folder: Path, entries) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     index = faceindex.FaceIndex(folder / "faces.sqlite")
     for rel, size, mtime_ns, faces, readable in entries:
-        index.put(info(Path(THERE) / rel, size, mtime_ns), [(f, None) for f in faces], 0, readable=readable)
+        index.put(info(PurePosixPath(THERE) / rel, size, mtime_ns), [(f, None) for f in faces], 0, readable=readable)
     index.close()
     db = sqlite3.connect(str(folder / "faces.sqlite"))
     db.execute("PRAGMA journal_mode = DELETE")
@@ -158,7 +160,7 @@ def test_a_library_that_is_only_a_prefix_of_another_name_is_not_the_same_place(t
 # ---- adopt_from -------------------------------------------------------------------------------
 def test_adopt_copies_faces_bit_for_bit_and_clears_names(tmp_path, lib):
     other = faceindex.FaceIndex(tmp_path / "o" / "faces.sqlite")
-    src = info(Path(THERE) / "a.jpg", 100, T + 5)
+    src = info(PurePosixPath(THERE) / "a.jpg", 100, T + 5)
     other.put(src, [(face(BOX_A, 1), FaceTag(BOX_A, "Ann", ("Bob",), True)), (face(BOX_B, 2), None),
                     (face((0.4, 0.4, 0.1, 0.1), 3), FaceTag((0.4, 0.4, 0.1, 0.1), "Cy", manual=True))], 77)
     other.set_avatar("Ann", 1, b"jpeg")
@@ -270,6 +272,7 @@ def test_locate_parses_the_answer():
     assert otherscan.locate(lambda s: "home=/home/x\n") == otherscan.RemoteFiles("/home/x", "")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the script runs in the other computer's sh; this Windows has none")
 def test_locate_script_runs_in_plain_sh(tmp_path):
     import subprocess
 
@@ -448,7 +451,7 @@ def test_download_applies_a_wal_and_leaves_one_plain_file(tmp_path, target):
     live = tmp_path / "live"
     live.mkdir()
     index = faceindex.FaceIndex(live / "faces.sqlite")
-    index.put(info(Path(THERE) / "a.jpg"), [(face(), None)], 0)  # still in the -wal: the app is running
+    index.put(info(PurePosixPath(THERE) / "a.jpg"), [(face(), None)], 0)  # still in the -wal: the app is running
     main, wal = live / "faces.sqlite", live / "faces.sqlite-wal"
     assert wal.stat().st_size > 0
     snapshot = tmp_path / "snap"
@@ -498,17 +501,16 @@ def test_download_unreachable(tmp_path, target):
 
 
 # ---- fetch_file -------------------------------------------------------------------------------
-def script(tmp_path: Path, name: str, body: str) -> str:
-    path = tmp_path / name
-    path.write_text("#!/bin/sh\n" + body)
-    path.chmod(path.stat().st_mode | stat.S_IEXEC)
-    return str(path)
+def script(tmp_path: Path, name: str, body: str, py: str) -> str:
+    """A stand-in for ssh: ``body`` is its shell script, ``py`` the same promise as Python for Windows."""
+    return str(fake_program(tmp_path / name, sh="#!/bin/sh\n" + body, py=py))
 
 
 def test_fetch_file_copies_and_reports_bytes(tmp_path, target):
     data = os.urandom(200_000)
     (tmp_path / "src.bin").write_bytes(data)
-    ssh = script(tmp_path, "fake_ssh", f'cat "{tmp_path}/src.bin"\n')
+    ssh = script(tmp_path, "fake_ssh", f'cat "{tmp_path}/src.bin"\n',
+                 f"import sys\nsys.stdout.buffer.write(open({str(tmp_path / 'src.bin')!r}, 'rb').read())\n")
     seen = []
     dest = tmp_path / "out.bin"
     otherscan.fetch_file(target, "/x", dest, on_bytes=seen.append, ssh_command=ssh)
@@ -517,7 +519,8 @@ def test_fetch_file_copies_and_reports_bytes(tmp_path, target):
 
 
 def test_fetch_file_passes_the_remote_file_quoted(tmp_path, target):
-    ssh = script(tmp_path, "fake_ssh", f'for a in "$@"; do echo "$a"; done > "{tmp_path}/args"\n')
+    ssh = script(tmp_path, "fake_ssh", f'for a in "$@"; do echo "$a"; done > "{tmp_path}/args"\n',
+                 f"import sys\nopen({str(tmp_path / 'args')!r}, 'w').write(''.join(a + '\\n' for a in sys.argv[1:]))\n")
     otherscan.fetch_file(target, "/a b/faces.sqlite", tmp_path / "o", ssh_command=ssh)
     args = (tmp_path / "args").read_text().splitlines()
     assert args[-3:] == [target.destination, "cat", "'/a b/faces.sqlite'"]
@@ -526,8 +529,10 @@ def test_fetch_file_passes_the_remote_file_quoted(tmp_path, target):
 
 def test_fetch_file_unreachable_and_damaged(tmp_path, target):
     dest = tmp_path / "out"
-    for body, code in (("echo no route >&2\nexit 255\n", otherscan.UNREACHABLE), ("echo x\nexit 1\n", otherscan.DAMAGED)):
-        ssh = script(tmp_path, "fake_ssh", body)
+    for body, py, code in (("echo no route >&2\nexit 255\n", "import sys\nsys.stderr.write('no route\\n')\nsys.exit(255)\n",
+                            otherscan.UNREACHABLE),
+                           ("echo x\nexit 1\n", "import sys\nprint('x')\nsys.exit(1)\n", otherscan.DAMAGED)):
+        ssh = script(tmp_path, "fake_ssh", body, py)
         with pytest.raises(OtherScanError) as err:
             otherscan.fetch_file(target, "/x", dest, ssh_command=ssh)
         assert err.value.code == code
@@ -538,7 +543,8 @@ def test_fetch_file_unreachable_and_damaged(tmp_path, target):
 
 
 def test_fetch_file_cancel_kills_and_removes_the_partial_file(tmp_path, target):
-    ssh = script(tmp_path, "fake_ssh", "while :; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; done\n")
+    ssh = script(tmp_path, "fake_ssh", "while :; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; done\n",
+                 "import sys\nwhile True:\n    sys.stdout.write('x' * 46 + '\\n')\n    sys.stdout.flush()\n")
     cancel = threading.Event()
     dest = tmp_path / "out"
 
