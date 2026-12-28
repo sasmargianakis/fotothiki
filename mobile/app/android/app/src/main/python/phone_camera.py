@@ -1,13 +1,14 @@
 """One-way camera imports. Run on the viewer worker, with a freshly connected session."""
 import hashlib
 import io
+import json
 import tempfile
 import time
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 from fotothiki.core import library
-from fotothiki.core.storage.base import clean_path
+from fotothiki.core.storage.base import NotFound, clean_path
 from fotothiki.core.storagesync import derivatives, layout, records, scan
 
 VIDEOS = {".mp4", ".mov", ".m4v", ".webm", ".3gp", ".mkv"}
@@ -65,10 +66,10 @@ class Uploads:
         self.seen, _ = self.catalogue.history("Mobile")
         self.number = self.seen.pop(self.device, 0)
         self.paths = {}
-        self.hashes = set()
+        self.originals = {}
         for path, kind, digest in self.catalogue.import_inventory():
             if kind == records.FILE:
-                self.hashes.add(digest)
+                self.originals.setdefault(digest, []).append(path)
             if path.casefold().split("/", 1)[0] == "mobile":
                 self.paths.setdefault(scan.fold(path), set()).add((path, kind))
         self.uncertain = False
@@ -117,7 +118,7 @@ class Uploads:
         row = self.db.execute("SELECT target,done FROM imports WHERE library=? AND digest=?", key).fetchone()
         if row and row[1]:
             return "duplicate"
-        if digest in self.hashes:
+        if digest in self.originals:
             with self.db:
                 self.db.execute("INSERT OR REPLACE INTO imports VALUES(?,?,?,1)", (*key, path))
             return "duplicate"
@@ -164,7 +165,7 @@ class Uploads:
         self.number = n
         for record in changes:
             self.paths[scan.fold(record.path)] = {(record.path, record.kind)}
-        self.hashes.add(digest)
+        self.originals.setdefault(digest, []).append(target)
         with self.db:
             self.db.execute("UPDATE imports SET done=1 WHERE library=? AND digest=?", key)
         self.uncertain = False
@@ -187,6 +188,24 @@ class CameraBatch:
         self.store = self.reader = self.batch = None
         self.tags.db.execute("CREATE TABLE IF NOT EXISTS camera_media (library TEXT, media TEXT, "
                              "PRIMARY KEY(library, media))")
+
+        self.tags.db.execute("""CREATE TABLE IF NOT EXISTS phone_checks(
+            library TEXT, media TEXT, state TEXT, checked INTEGER, review TEXT,
+            PRIMARY KEY(library, media))""")
+
+    def snapshot(self):
+        library = self.catalogue.library_id
+        rows = {key: ["recorded", 0, ""] for key, in self.tags.db.execute(
+            "SELECT media FROM camera_media WHERE library=?", (library,))}
+        rows.update({key: [state, at, review] for key, state, at, review in self.tags.db.execute(
+            "SELECT media,state,checked,review FROM phone_checks WHERE library=?", (library,))})
+        return json.dumps(rows)
+
+    def remember(self, media, state, review=""):
+        if media and self.catalogue.library_id:
+            with self.tags.db:
+                self.tags.db.execute("INSERT OR REPLACE INTO phone_checks VALUES(?,?,?,?,?)",
+                                     (self.catalogue.library_id, media, state, int(time.time()), review))
 
     def known(self, media):
         return bool(media and self.tags.db.execute(
@@ -226,8 +245,7 @@ class CameraBatch:
             except Exception:
                 pass
 
-    def _upload(self, local, name, taken, media, report):
-        import json
+    def connect(self):
         from phone_viewer import LOGIN, _open
         from fotothiki.core import secrets
         from fotothiki.core.storagesync.viewer import ViewerReader
@@ -240,8 +258,36 @@ class CameraBatch:
             self.reader = ViewerReader(self.store, self.catalogue.library_id)
             self.catalogue.refresh(self.reader)
             self.batch = Uploads(self)
+
+    def check_original(self, local, media, review, report=None):
+        """Read only. Never count an upload receipt, tombstone or cached preview as proof."""
+        try:
+            result = self._compare(local, report)
+        except Exception:
+            self.disconnect()
+            result = "storage"
+        self.remember(media, result, review if result == "verified" else "")
+        return result
+
+    def _compare(self, local, report):
+        self.connect()
+        digest, size, _ = scan.fingerprint(Path(local))
+        if not size:
+            return "invalid"
+        candidates = self.batch.originals.get(digest, ())
+        for target in candidates:
+            try:
+                verify(self.store, target, digest, report, size)
+            except (VerificationError, NotFound, FileNotFoundError):
+                continue
+            return "verified"
+        return "mismatch" if candidates else "missing"
+
+    def _upload(self, local, name, taken, media, report):
+        self.connect()
         result = self.batch.upload(local, name, taken, report)
         if media:
+            self.remember(media, result)
             with self.tags.db:
                 self.tags.db.execute("INSERT OR IGNORE INTO camera_media VALUES(?,?)",
                                      (self.catalogue.library_id, media))

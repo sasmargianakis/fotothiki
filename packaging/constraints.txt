@@ -19,6 +19,9 @@ flatbuffers==25.12.19
 protobuf==7.36.2
 packaging==26.4
 
+# panoramas
+opencv-python-headless==5.1.0.95
+
 # SFTP storage (storage sync); versions of the Python 3.13 environment it was tested in
 paramiko==5.1.0
 cryptography==51.0.1

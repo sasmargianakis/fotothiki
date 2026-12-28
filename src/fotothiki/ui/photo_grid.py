@@ -475,7 +475,9 @@ class PhotoDelegate(QStyledItemDelegate):
 class PhotoGrid(QListView):
     exportRequested = Signal()  # "Export…" in the context menu: act on the selection
     shareRequested = Signal()  # "Share as gallery…" in the context menu: act on the selection
+    applyPresetRequested = Signal()  # "Apply preset…" in the context menu: act on the selection
     autoStraightenRequested = Signal()  # "Auto straighten" in the context menu: act on the selection
+    panoramaRequested = Signal()  # "Merge N photos into a panorama…" in the context menu: act on the selection
     trashRequested = Signal()  # "Move to Trash…" in the context menu: act on the selection
     cutRequested = Signal()  # "Cut" in the context menu: act on the selection
     moveToNewFolderRequested = Signal()  # "Move to new folder…" in the context menu: act on the selection
@@ -688,12 +690,19 @@ class PhotoGrid(QListView):
         menu.deleteLater()
 
     def build_context_menu(self, index: QModelIndex) -> QMenu:
-        """The menu for a right-click on ``index``; its actions are named ``straighten``, ``export``, ``share``, ``reveal``, ``rename``, ``cut``, ``move_new`` and ``trash``."""
+        """The menu for a right-click on ``index``; its actions are named ``straighten``, ``apply_preset``, ``panorama`` (two or more photos selected), ``export``, ``share``, ``reveal``, ``rename``, ``cut``, ``move_new`` and ``trash``."""
         photo: PhotoInfo = index.data(PHOTO_ROLE)
         menu = QMenu(self)
         straighten = menu.addAction("Auto straighten")
         straighten.setObjectName("straighten")
         straighten.triggered.connect(self.autoStraightenRequested)
+        preset = menu.addAction("Apply preset…")
+        preset.setObjectName("apply_preset")
+        preset.triggered.connect(self.applyPresetRequested)
+        if len(self._state.selection) >= 2:
+            merge = menu.addAction(f"Merge {len(self._state.selection)} photos into a panorama…")
+            merge.setObjectName("panorama")
+            merge.triggered.connect(self.panoramaRequested)
         menu.addSeparator()
         export = menu.addAction("Export…")
         export.setObjectName("export")

@@ -42,7 +42,11 @@ by default. The connection test contacts the storage before you turn sync on.
   **It matches, continue** if they match.
 - **WebDAV**. Enter the address of the folder, user and password.
 
-Use an address starting with `https://` for S3 or WebDAV. With `http://` the login travels unprotected.
+Use an address starting with `https://` for S3 or WebDAV. Over `http://`, anyone who can read the
+traffic can see your photos and sync records. S3 signs requests without sending your secret key.
+WebDAV also exposes your password, so Fotothiki asks you to accept that risk before connecting.
+
+![S3 setup warns that an HTTP address exposes photos and recommends HTTPS](../images/guide/storage-s3-http.png)
 
 Press **Test connection**. Read the result from the top down.
 
@@ -116,12 +120,17 @@ computer with **Previews only** has no originals and makes none.
 
 Under **Devices**, press **Change…** on this computer's row. Choose **Everything** for the whole
 library, **Chosen folders** to keep just the folders you tick, or **Previews only** to keep no photo
-files here at all. Check the size and press **Apply**.
+originals in the library folder on this computer. Check the size and press **Apply**.
 
 With **Previews only**, every photo still shows in the grid and the viewer from its preview, marked
-with a cloud (☁). Opening one brings its original from the storage. Export and sharing get the
-originals first. Edits, tags and faces stay here for every photo. A photo with only its preview here
-can't be moved, renamed or deleted until its original is here again.
+with a cloud (☁). Edits, tags and faces stay here for every photo. You can't move, rename or delete
+a photo until its original is back in the library folder.
+
+When you open, export or share a photo marked with a cloud, Fotothiki downloads a copy
+to a separate cache. It keeps the most recently used 4 GB between sessions. Copies in use are
+protected, so the cache can temporarily grow larger. Clearing older copies leaves the originals
+on storage. You need a connection to fetch a copy again. Viewing a cached photo preserves its
+modification date, which Fotothiki uses if the date taken is missing.
 
 ![Photos shown from their previews, each with a cloud](../images/guide/storage-previews-only.jpg)
 
@@ -152,6 +161,28 @@ is waiting or under way, or the storage is out of reach. An orange dot needs you
 Point at the button for a short message.
 Open **Storage** for the top card with the last sync, changes waiting, progress or what to do next.
 Below it you can see which computers have caught up.
+
+### What happens after the last file?
+
+**Connected** means Fotothiki has reached and verified your library. The file count, for example
+**23 of 23**, covers the transfers. Leave Fotothiki open while it finishes the remaining steps.
+
+- **Checking thumbnails**, **checking viewing copies** and **checking previews** show which copies
+  Fotothiki is looking for. A count such as **1,200 checked** counts copies in that step.
+- **Syncing · previews** shows progress while Fotothiki makes or downloads copies.
+- **Finishing sync** includes updating this computer's sync record and any cleanup that is due.
+  When the card says **Everything is in sync**, the run is complete.
+
+| Checking viewing copies | Finishing sync |
+|---|---|
+| ![Storage is connected while Fotothiki checks viewing copies after the transfers](../images/guide/storage-checking.png) | ![Finishing sync with no filename or transfer count](../images/guide/storage-finishing.png) |
+
+Automatic syncs reuse recent checks. On SFTP, Fotothiki checks several folders at once and saves
+progress in batches. If interrupted, the next check can pick up from a saved batch. If a viewing
+copy is missing on your phone, press **Sync now** on a computer that keeps the original. Let it
+finish, then refresh the library on the phone.
+
+### Connection problems and quitting
 
 If **The storage can't be reached**, keep working. Changes wait here. With automatic sync on,
 Fotothiki tries again every few minutes. In manual mode the card says “Press **Try now** when it

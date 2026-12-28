@@ -13,6 +13,20 @@ shasum -a 256 -c --ignore-missing SHA256SUMS  # macOS
 On Windows, in PowerShell, `(Get-FileHash Fotothiki-<version>-windows-x64-setup.exe).Hash` must equal the
 file's line in `SHA256SUMS` (capital or small letters do not matter).
 
+## If you use version 2.4.0
+
+The [2.4.0 downloads](https://github.com/sasmargianakis/fotothiki/releases/tag/v2.4.0) were updated
+at different times. The updated Mac and Linux builds include the [4 GB cache limit](guide/storage-sync.md#what-this-computer-keeps)
+and the corrected S3 warning. The Windows 2.4.0 installer lacks both changes. Use HTTPS for S3
+even if the older warning only mentions your login.
+
+The updated Android APK keeps [album and thumbnail downloads](guide/phone.md#keep-photos-for-offline-use)
+running with the screen off. It also includes the [Phone tab](guide/phone.md#phone-gallery)
+and selection of multiple files for local deletion. If your copy lacks these features, compare
+its checksum with the current `SHA256SUMS` to see whether you have the updated file.
+
+Version 2.5.0 has all of this on every system, so updating to it is the simple way out.
+
 ## Linux
 
 ### AppImage

@@ -18,7 +18,11 @@ internal data class AlbumItem(val path: String, val count: Int) {
     val conflict get() = count == -2
 }
 
-fun MainActivity.viewerHome(refresh: Boolean = false) = AlbumBrowser(this, "").show(refresh)
+fun MainActivity.viewerHome(refresh: Boolean = false) {
+    val run = bulkDownload
+    if (run != null && run.outcome == null) showBulk(run) { viewerHome() }
+    else AlbumBrowser(this, "").show(refresh)
+}
 
 private class FolderMark(val host: MainActivity) : View(host) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xff777b80.toInt() }
@@ -152,12 +156,12 @@ internal class AlbumBrowser(val host: MainActivity, val path: String, private va
         tools.setPadding(dp(12),0,dp(12),0)
         if (path.isEmpty()) {
             val tabs = panel(tools, true)
-            for (tab in listOf("Folders", "Tags", "People")) {
+            for (tab in listOf("Folders", "Tags", "People", "Phone")) {
                 button(tab, tabs, section == tab) {
                     if (tab != section) {
                         remember()
                         images.reset()
-                        AlbumBrowser(host, "", tab).show()
+                        if (tab == "Phone") cameraAccess("gallery") else AlbumBrowser(host, "", tab).show()
                     }
                 }
             }

@@ -45,6 +45,15 @@ and WebP.
 
 ![The optional web app in a browser: the photos of a folder](docs/images/web-app.jpg)
 
+## New in 2.5.0
+
+- [Import Lightroom presets](docs/guide/presets.md) and apply a look to a selection or a folder.
+- [Merge a panorama](docs/guide/panorama.md), preview the crop and choose whether to keep the separate photos.
+- [Follow storage sync after the last file](docs/guide/storage-sync.md#what-happens-after-the-last-file) and see how the 4 GB cache works.
+- [Check local photos on Android](docs/guide/phone.md#phone-gallery) before freeing space and [download albums offline](docs/guide/phone.md#keep-photos-for-offline-use).
+
+[All changes](CHANGELOG.md) · [Installation and upgrades](docs/install.md) · [Illustrated user guide](docs/guide/README.md)
+
 ## What it does
 
 - **Browse:** map any local folder, walk its subfolders in a tree, star favourites, search by file name,
@@ -54,6 +63,8 @@ and WebP.
   Texture, Dehaze, Vignette, Grain, Glow and Denoise. A lens correction straightens the curved lines of
   fisheye action-camera photos. Edits are saved automatically beside the photos (see
   [where your data lives](#where-your-data-lives)).
+- Use **[Presets](docs/guide/presets.md)** to import Lightroom develop presets, preview a look and
+  apply it to a photo, a selection or a folder. Export a pack to use it on another computer.
 - **Crop and straighten:** free crop, original shape, or social-media shapes; straighten, rotate in
   quarter turns, flip. *Auto straighten* measures the tilt from the sea horizon or from long upright
   lines and sets only the Straighten angle. A photo where it is not sure is left alone.
@@ -76,6 +87,10 @@ and WebP.
   keywords.
 - **Import from a camera card:** put the card in and a bar offers to import it. Photos are copied, never
   moved, into one folder per day. Photos imported before are skipped. Videos are ignored.
+- **[Panorama](docs/guide/panorama.md)** joins overlapping photos into one wide picture. Fotothiki
+  lines up the photos, balances their brightness and blends the joins. *Auto crop* cuts away uneven
+  edges. After saving a new JPEG beside the first photo, you can keep the source photos or move
+  them to the Trash.
 - **Large panoramas:** stitched DNG panoramas that are too big for the RAW library to open in one piece
   (for example 300 megapixels) are opened in bands and shown reduced.
 - **Backup to your storage:** an encrypted copy of the folders you choose on a server you reach over SFTP,
@@ -88,12 +103,13 @@ and WebP.
   for 30 days. A device can keep everything, chosen folders or previews only. See the
   [Storage sync guide](docs/guide/storage-sync.md).
 - **Android app:** opens the library your computers keep with Storage sync. Browse it by folder, tag or
-  person, view photos as WebP copies made for the phone, and keep albums offline. The adjustable cache
+  person, view photos as WebP copies made for the phone, and keep albums offline. Album and thumbnail
+  downloads continue with the screen off. The adjustable cache
   starts at 25 GB. Offline albums use separate space. Share, save an original, or export with the
   computer's size presets as JPEG or WebP, cropped to the shape or with a border, from the original or,
   without a connection, from the copy on the phone. **Camera uploads** send the phone's photos into a
-  folder per day in the library, one way, each one read back and checked; by hand, or automatically once
-  you turn that on. The app starts read-only. Turn on editing to add tags and change Light (the same six
+  folder per day in the library. Choose which folders to upload in the [Phone tab](docs/guide/phone.md#phone-gallery).
+  Check stored originals before removing local copies with **Delete from phone**. The app starts read-only. Turn on editing to add tags and change Light (the same six
   sliders and Auto) and Crop (with the same social-media shapes), and the changes reach your computers.
   Faces are found and named on a computer; the phone shows the people named there. See the
   [Android app guide](docs/guide/phone.md).
@@ -111,7 +127,7 @@ app for the list of keyboard shortcuts.
 | Platform | Status |
 |---|---|
 | Linux, x86_64 | Primary target. AppImage, or install with pip/pipx. |
-| macOS, Apple Silicon | Supported. The released build needs macOS 27 or newer and is **not signed**. |
+| macOS, Apple Silicon | Supported. The released build needs macOS 27 or newer and is ad hoc signed without Apple notarization. |
 | Android 10 or newer, 64-bit ARM | Supported. An APK on the release page, not on Google Play. |
 | Windows 10 and 11, x64 | Supported since 2.4.0. An installer that needs no administrator rights; it is **not signed**. |
 
@@ -167,7 +183,7 @@ Release files are listed on `https://github.com/sasmargianakis/fotothiki/release
 - Your photos stay in your folders. Originals are never modified.
 - Edits, tags and face names are saved in a hidden `.fotothiki` folder next to the photos.
 - Settings and caches are in your user folders. Nothing is sent over the network unless you use Backup,
-  Sync or Shared galleries, or run `fotothiki --fetch-models`.
+  Sync, Storage sync or Shared galleries, or run `fotothiki --fetch-models`.
 
 The full list of places, what each holds, and what leaves the computer is in
 [docs/data-and-privacy.md](docs/data-and-privacy.md).
@@ -223,7 +239,7 @@ Building the AppImage and the macOS app is described in `packaging/RELEASING.md`
 - **Made for photos.** The app lists and imports photos; videos on a card are left where they are.
 - **Buttons first.** Everything has a button or a menu entry, and the common actions also have keyboard
   shortcuts.
-- **Delete goes to the Trash.** The app never deletes a photo for good by itself. The only exception is
+- **Desktop Delete goes to the Trash.** The app never deletes a photo for good by itself. The only exception is
   the Sync holding folder after its days are over, or when you press *Empty now*.
 - **Sync is for your own computers.** It works between this computer and one other computer, and between
   this computer and one external drive, with no cloud service in between.

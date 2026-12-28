@@ -767,6 +767,17 @@ For the screens (2026-12-12):
   libraries), and a kill at every storage call loses nothing. Every connector may be used from several threads
   (`storage/base.py`); the test storage runs its hooks outside its lock so a hook can run another device's sync.
 
+- **Desktop inventory and progress** (#29). Once the library ID matches, the desktop reports
+  **Connected**. After file transfers it reports checks for previews, thumbnails and viewing copies,
+  then **Finishing sync**. A minute without a progress update logs the phase and count, without a path.
+  An automatic run can skip the inventory when the record cursors match a completed pass. When it
+  does check, it can reuse listings less than a day old and check missing names individually.
+  A new **Sync now** pass checks storage again to repair missing copies. An interrupted pass can
+  reuse completed trees with the same inventory ID. SFTP lists up to four two-digit hash folders
+  concurrently and saves a checkpoint every 32 completed folders. The sync thread owns the SQLite
+  metadata. These listings only guide creation of browsing copies and never authorize deletion.
+  See `Engine._viewer_inventory`, `Engine._list_viewer_shards` and `tests/test_storagesync_backfill.py`.
+
 - **Browsing copies several photos at a time** (2026-12-17, issue #25; `Engine._backfill_together`,
   `tests/test_storagesync_backfill_parallel.py`): the desktop renders the thumbnails, WebP display copies and RAW
   PNGs of up to `preview_workers` photos at once (half the cores, at most four, one per 4 GB of memory: a 24 MP
@@ -806,7 +817,9 @@ For the screens (2026-12-12):
   and the library path so a different photo with the same name cannot reuse the old copy. The progress line
   shows which original is on its way. Cancel stops further requests. If sync is off or a fetch fails, the
   app uses the available originals and names the photos it left out and why. It never substitutes a preview.
-  Tests cover both actions in `tests/test_storage_desktop_previews.py`.
+  `originals.trim_fetched` removes the least recently accessed cached originals first above 4 GiB,
+  skipping files in use. Access updates preserve the modification time used as a fallback photo date.
+  Tests cover both actions in `tests/test_storage_desktop_previews.py` and cache trimming in `tests/test_cloud.py`.
   "What this computer keeps" offers "Previews only" (greyed with "Chosen folders" where
   the Sync between computers is used), with an estimate of about 5 MB a photo. Tests: `tests/test_cloud.py`.
   When a device that keeps previews joins a different library, the settings files of photos it does not have

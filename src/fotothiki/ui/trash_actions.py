@@ -119,6 +119,21 @@ class TrashActions(QObject):
             info = "Their edits go to the Trash with them."
         if not self._ask(text, info):
             return
+        self._move_photos(paths)
+
+    def move_asked(self, paths: list[Path], select: Path | None = None) -> None:
+        """Move ``paths`` to the Trash without the question: for a caller that has asked its own (the
+        panorama's "Move the 5 single photos to the Trash?"). ``select`` is the photo selected afterwards."""
+        paths = [Path(p) for p in paths]
+        if not paths or self._busy or self._refused(paths):
+            return
+        self._busy = True
+        try:
+            self._move_photos(paths, select)
+        finally:
+            self._busy = False
+
+    def _move_photos(self, paths: list[Path], select: Path | None = None) -> None:
         self._session.flush()  # so a pending edit is written before its sidecar goes, not after
         neighbour_of = self._neighbour_finder(paths)
         done: list[Path] = []
@@ -132,7 +147,7 @@ class TrashActions(QObject):
             else:
                 failed.append(path)
         if done:
-            self._after_photos(done, neighbour_of(set(done)))
+            self._after_photos(done, select if select is not None else neighbour_of(set(done)))
         if edits_left:
             shown = ", ".join(p.name for p in edits_left[:_NAMES_SHOWN])
             if len(edits_left) > _NAMES_SHOWN:

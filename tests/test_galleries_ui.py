@@ -122,7 +122,7 @@ def test_grid_menu_has_share_right_after_export_and_emits(qapp, env, monkeypatch
     grid = window.content.grid
     menu = grid.build_context_menu(grid.model().index(0))
     names = [a.objectName() for a in menu.actions() if not a.isSeparator()]
-    assert names == ["straighten", "export", "share", "tags", "reveal", "rename", "cut", "move_new", "trash"]
+    assert names == ["straighten", "apply_preset", "export", "share", "tags", "reveal", "rename", "cut", "move_new", "trash"]
     share_action = next(a for a in menu.actions() if a.objectName() == "share")
     assert share_action.text() == "Share as gallery…"
     seen = []

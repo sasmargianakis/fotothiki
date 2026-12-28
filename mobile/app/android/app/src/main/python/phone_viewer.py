@@ -1,6 +1,7 @@
 """Viewer session on the Android worker. No sync manager, device registration or disk scan."""
 import json
 import os
+import time
 from pathlib import Path
 
 from fotothiki.core import secrets, storage_config as sc
@@ -189,16 +190,63 @@ class Session:
 
     def bulk(self, folder, progress):
         """Check cancellation between items. Keep completed pins for an interrupted retry."""
-        from fotothiki.core.storagesync.viewer_cache import ALL_THUMBNAILS
+        from fotothiki.core.storage.base import NotFound, Offline
+        from fotothiki.core.storagesync.viewer_cache import ALL_THUMBNAILS, InvalidPreview
+
+        photos = list(self.catalogue.subtree(folder or ""))
+        progress.total(len(photos))
 
         def selection():
-            for n, photo in enumerate(self.catalogue.subtree(folder or ""), 1):
+            for n, photo in enumerate(photos, 1):
                 if not progress.advance(n):
                     raise InterruptedError()
                 yield photo
 
         group = ALL_THUMBNAILS if folder is None else "album:" + folder
-        self.cache.save_group(self.reader, group, selection())
+
+        def pin(photo, kind):
+            if photo.conflict or photo.edits is None:
+                return False
+            for delay in (1, 3, 10, 30, 60, 0):
+                try:
+                    if self.reader is None and not self.cache.lookup(photo, kind):
+                        self.cache.require_bulk_network()
+                        self._reopen()
+                    try:
+                        self.cache.fetch(self.reader, photo, kind, group=group)
+                    except (NotFound, InvalidPreview):
+                        return False
+                    return True
+                except (Offline, ConnectionError, TimeoutError) as error:
+                    if str(error) == "Waiting for Wi-Fi.":
+                        raise
+                    self.reader = None
+                    if not delay:
+                        raise Offline("Connection interrupted.") from error
+                    for remaining in range(delay, 0, -1):
+                        if not progress.retrying(remaining):
+                            raise InterruptedError()
+                        time.sleep(1)
+                    if not progress.retrying(0):
+                        raise InterruptedError()
+
+        return self.cache.pin_group(group, selection(), pin)
+
+    def _reopen(self):
+        """Reconnect to the same library without changing the catalogue mid-download."""
+        login = secrets.get_secret(LOGIN)
+        if not login:
+            raise ValueError("No saved login.")
+        store = _open(json.loads(login))
+        try:
+            reader = ViewerReader(store, self.catalogue.library_id)
+        except Exception:
+            store.close()
+            raise
+        old = self.store
+        self.store, self.reader = store, reader
+        if old is not None and old is not store:
+            old.close()
 
     def raw(self, path):
         from fotothiki.core.library import is_raw

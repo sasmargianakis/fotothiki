@@ -51,8 +51,11 @@ Resolve any outstanding legacy work with the previous version before upgrading.
    page read the saved catalogue (`phone_tags.Tags.groups`); People lists named,
    not hidden, faces from desktop sidecars. Nothing detects or names faces here.
 4. **Offline** saves thumbnails and viewing copies outside the automatic cache.
-   Keep the default 25 GB cache budget or change it in **Storage**. Wi-Fi only
-   applies to bulk offline downloads. Android can also shrink the cache.
+   **Download all thumbnails** and folder downloads run in `BulkService` with the screen off
+   or another app in front. Stop from the progress page or notification. Completed copies stay.
+   If **Waiting for Wi-Fi** appears, connect to Wi-Fi or change **Wi-Fi only for bulk downloads**
+   in **Storage**, then press **Retry**. The separate cache defaults to 25 GB. You can change
+   that limit in **Storage**, and Android can also shrink the cache.
    Clearing the cache or removing an offline selection leaves the catalogue, pending
    edits, independent exports and storage library intact.
 5. For this session, choose **Storage → Enable editing**. Use **Tags** on one or
@@ -68,13 +71,14 @@ Resolve any outstanding legacy work with the previous version before upgrading.
    private offline copies, drafts and any legacy private library.
 
 7. **Storage → Camera uploads** (`CameraPage.kt`, `CameraUploads.kt`, `CameraJob.kt`,
-   `phone_camera.py`) imports `DCIM/Camera` or picked files one way into
+   `phone_camera.py`) imports enabled folders (Camera by default) or picked files one way into
    `Mobile/dd-mm-YYYY`. Writes are create-only (`only_if_absent`); every original and
    its record are read back and checked by SHA-256. Receipts in the private viewer
    database skip known MediaStore rows and content already imported or in the library.
    Automatic scanning is a persisted `JobScheduler` job (id 1801, 15 minutes, Wi-Fi
-   and charging constraints), off until the user enables it. Nothing deletes camera
-   files or storage files. HEIC and other formats the library doesn't read count as
+   and charging constraints), off until the user enables it. Uploads leave local files in place.
+   The separate [Phone tab](../../docs/guide/phone.md#phone-gallery) lets the user check stored
+   originals and explicitly delete selected local files without removing library copies. HEIC and other formats the library doesn't read count as
    failed.
 
 Legacy preview consumers can still request full PNG backfill. Check those registrations

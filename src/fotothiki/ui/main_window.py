@@ -23,6 +23,7 @@ from ..originals import Originals
 from ..backup import BackupManager
 from ..foldersizes import FolderSizes
 from ..editing import EditSession
+from ..preset_library import PresetLibrary
 from ..duplicates import DuplicateManager
 from ..galleries import GalleryManager
 from ..people import PeopleManager
@@ -38,6 +39,8 @@ from .connect_dialog import ConnectDialog
 from .crop_panel import CropPanel
 from .edit_panel import EditPanel
 from .effects_panel import EffectsPanel
+from .presets_actions import PresetActions
+from .presets_panel import PresetsPanel
 from .export_dialog import ExportDialog, make_export_dialog
 from .face_overlay import FaceOverlay
 from .folder_actions import FolderActions
@@ -51,6 +54,7 @@ from .storage_page import QuitDialog
 from .remove_panel import RemovePanel
 from .share_dialog import ShareDialog, make_share_dialog
 from .move_actions import MoveActions
+from .panorama_actions import PanoramaActions
 from .tag_actions import TagActions
 from .top_bar import TopBar
 from .trash_actions import TrashActions
@@ -121,6 +125,7 @@ class MainWindow(QMainWindow):
                 RailItem("crop", "crop", "Crop and rotate", checkable=True),
                 RailItem("remove", "eraser", "Remove", checkable=True),
                 RailItem("effects", "sparkle", "Effects", checkable=True),
+                RailItem("presets", "stack", "Presets", checkable=True),
                 RailItem("people", "user", "People", checkable=True),
             ],
             side="left",
@@ -132,6 +137,8 @@ class MainWindow(QMainWindow):
                                    self.sizes, people=self.people, tags=self.tags, storage=self.storage)
         self.edit_panel = EditPanel(self.session)
         self.effects_panel = EffectsPanel(self.session)
+        self.preset_library = PresetLibrary(self)
+        self.presets_panel = PresetsPanel(self.session, self.preset_library, state)
         self.crop_panel = CropPanel(self.session)
         self.remove_panel = RemovePanel(state, self.session)
         self.people_panel = PeoplePanel(state, self.people)
@@ -143,6 +150,8 @@ class MainWindow(QMainWindow):
         self.trash = TrashActions(state, self.content.catalog, self.session, self.sizes, self)
         self.content.grid.trashRequested.connect(self.trash.delete_selection)
         self.folder_panel.trashFolderRequested.connect(self.trash.delete_folder)
+        self.panorama = PanoramaActions(state, self.session, self.trash, self)
+        self.content.grid.panoramaRequested.connect(self.panorama.merge_selection)
         self.duplicates.photosGone.connect(self._on_duplicates_gone)
         self.mover = MoveActions(state, self.content.catalog, self.session, self.sizes, self, self.backup,
                                  people=self.people, tags=self.tags)
@@ -150,6 +159,14 @@ class MainWindow(QMainWindow):
         self.folder_panel.newFolderRequested.connect(self.folder_actions.new_folder)
         self.folder_panel.renameFolderRequested.connect(self.folder_actions.rename)
         self.folder_panel.cutFolderRequested.connect(self.mover.cut_folder_at)
+        self.preset_actions = PresetActions(state, self.session, self.preset_library, self.content.presets_batch, self)
+        self.presets_panel.importRequested.connect(self.preset_actions.import_presets)
+        self.presets_panel.importDropped.connect(self.preset_actions.import_paths)
+        self.presets_panel.exportRequested.connect(self.preset_actions.export)
+        self.presets_panel.deleteRequested.connect(self.preset_actions.delete)
+        self.presets_panel.applyToSelectionRequested.connect(self.preset_actions.apply_to_selection)
+        self.content.grid.applyPresetRequested.connect(self.preset_actions.apply_dialog_for_selection)
+        self.folder_panel.applyPresetRequested.connect(self.preset_actions.apply_dialog_for_folder)
         self.content.attach_move_bar(self.mover)
         self.content.grid.cutRequested.connect(self.mover.cut_selection)
         self.content.grid.moveToNewFolderRequested.connect(self.mover.move_selection_to_new_folder)
@@ -210,6 +227,7 @@ class MainWindow(QMainWindow):
         self.content.catalog.changed.connect(self._update_export_enabled)
         self.right_rail.button("edit").clicked.connect(lambda: self._on_side_panel_clicked("edit"))
         self.right_rail.button("effects").clicked.connect(lambda: self._on_side_panel_clicked("effects"))
+        self.right_rail.button("presets").clicked.connect(lambda: self._on_side_panel_clicked("presets"))
         self.right_rail.button("crop").clicked.connect(self._on_crop_clicked)
         self.right_rail.button("remove").clicked.connect(self._on_remove_clicked)
         self.right_rail.button("people").clicked.connect(self._on_people_clicked)
@@ -232,6 +250,7 @@ class MainWindow(QMainWindow):
         body.addWidget(self.content, 1)
         body.addWidget(self.edit_panel)
         body.addWidget(self.effects_panel)
+        body.addWidget(self.presets_panel)
         body.addWidget(self.crop_panel)
         body.addWidget(self.remove_panel)
         body.addWidget(self.people_panel)
@@ -311,15 +330,18 @@ class MainWindow(QMainWindow):
         naming = single and self._state.people_mode
         editing = single and self._state.edit_panel_open and not cropping and not removing and not naming
         effects = editing and self._state.side_panel == "effects"
-        editing = editing and not effects
+        presets = editing and self._state.side_panel == "presets"
+        editing = editing and not effects and not presets
         self.edit_panel.setVisible(editing and not full)
         self.effects_panel.setVisible(effects and not full)
+        self.presets_panel.setVisible(presets and not full)
         self.crop_panel.setVisible(cropping and not full)
         self.remove_panel.setVisible(removing and not full)
         self.people_panel.setVisible(naming and not full)
         self.right_rail.button("people").setChecked(naming)
         self.right_rail.button("edit").setChecked(editing)
         self.right_rail.button("effects").setChecked(effects)
+        self.right_rail.button("presets").setChecked(presets)
         self.right_rail.button("crop").setChecked(cropping)
         self.right_rail.button("remove").setChecked(removing)
 
@@ -442,7 +464,7 @@ class MainWindow(QMainWindow):
         box.exec()
 
     def _on_side_panel_clicked(self, panel: str) -> None:
-        """The Edit or Effects rail button: show that panel, or close it when it is already showing."""
+        """The Edit, Effects or Presets rail button: show that panel, or close it when it is already showing."""
         showing = (self._state.view_mode == "single" and self._state.edit_panel_open
                    and self._state.side_panel == panel)
         if self._state.remove_mode:
@@ -588,11 +610,13 @@ class MainWindow(QMainWindow):
         """Save pending edits, cancel queued background work and wait for running workers."""
         if self._export_dialog is not None:
             self._export_dialog.shutdown()
+        self.panorama.shutdown()
         self.content.backup_page.close_dialogs()
         self.content.sync_page.close_dialogs()
         self._state.importer.shutdown()
         self._state.cards.shutdown()
         self.mover.shutdown()
+        self.preset_library.shutdown()
         self.session.shutdown()
         self.content.shutdown()
         self.sizes.shutdown()

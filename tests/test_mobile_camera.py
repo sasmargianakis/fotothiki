@@ -152,3 +152,85 @@ def test_batch_recovers_after_lost_publication(camera, monkeypatch):
     assert batch.attempt(local, "b.jpg", DATE, "") == "verified"
     pc.sync()
     assert pc.files()[TARGET.replace("a.jpg", "b.jpg")] == local.read_bytes()
+
+
+@pytest.fixture
+def phone_batch(camera, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    mod, session, pc, store, local = camera
+    monkeypatch.setenv("FOTOTHIKI_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setattr(importlib.import_module("phone"), "use_logins", lambda: None)
+    batch = mod.CameraBatch(SimpleNamespace(getFilesDir=lambda: tmp_path))
+    try:
+        yield batch
+    finally:
+        batch.close()
+
+
+def test_phone_review_reads_actual_bytes_and_never_uploads(camera, phone_batch, monkeypatch):
+    import json
+
+    mod, session, pc, store, local = camera
+    batch = phone_batch
+    local.write_bytes(jpeg())  # different name and folder on the desktop
+    monkeypatch.setattr(store, "write", lambda *a, **k: pytest.fail("Review wrote to storage"))
+    assert batch.check_original(local, "media-1", "first") == "verified"
+    saved = json.loads(batch.snapshot())["media-1"]
+    assert saved[0] == "verified" and saved[1] > 0 and saved[2] == "first"
+    local.write_bytes(jpeg() + b"changed")
+    assert batch.check_original(local, "media-2", "second") == "missing"
+    local.write_bytes(jpeg())
+    store.delete("Existing/test.jpg")
+    assert batch.check_original(local, "media-1", "third") == "mismatch"
+    monkeypatch.setattr(store, "read", lambda path: [b"corrupt"])
+    assert batch.check_original(local, "media-1", "fourth") == "mismatch"
+
+
+def test_phone_receipts_are_not_verification(camera, phone_batch, monkeypatch):
+    import json
+
+    mod, session, pc, store, local = camera
+    batch = phone_batch
+    assert batch.attempt(local, "a.jpg", DATE, "one") == "verified"
+    assert batch.attempt(local, "b.jpg", DATE, "two") == "duplicate"
+    with batch.tags.db:
+        batch.tags.db.execute("DELETE FROM phone_checks WHERE media='one'")
+        batch.tags.db.execute("INSERT INTO phone_checks VALUES('other','foreign','verified',1,'x')")
+    batch.disconnect()
+    monkeypatch.setattr(store, "read", lambda path: pytest.fail("Offline gallery contacted storage"))
+    rows = json.loads(batch.snapshot())
+    assert rows["one"] == ["recorded", 0, ""]
+    assert rows["two"][0] == "duplicate" and rows["two"][2] == ""
+    assert "foreign" not in rows
+
+
+def test_interrupted_check_invalidates_previous_match(camera, phone_batch, monkeypatch):
+    import json
+
+    mod, session, pc, store, local = camera
+    local.write_bytes(jpeg())
+    assert phone_batch.check_original(local, "a", "initial") == "verified"
+
+    def broken(path):
+        yield local.read_bytes()[:20]
+        raise TimeoutError("private transport details")
+
+    monkeypatch.setattr(store, "read", broken)
+    assert phone_batch.check_original(local, "a", "new") == "storage"
+    state, timestamp, review = json.loads(phone_batch.snapshot())["a"]
+    assert state == "storage" and timestamp > 0 and not review
+    assert phone_batch.store is None
+
+
+def test_recheck_respects_desktop_removal(camera, phone_batch):
+    mod, session, pc, store, local = camera
+    batch = phone_batch
+    assert batch.attempt(local, "a.jpg", DATE, "one") == "verified"
+    batch.disconnect()
+    pc.sync()
+    pc.delete(TARGET)
+    pc.sync()
+    assert batch.check_original(local, "one", "after-delete") == "missing"
+    assert batch.known("one")
+    assert store.stat(TARGET) is None

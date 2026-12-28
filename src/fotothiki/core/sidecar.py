@@ -69,10 +69,15 @@ def load_edits(photo: Path) -> EditSettings:
 def _stored(settings: EditSettings) -> dict:
     """What is written for ``settings``. Effects at 0 are left out, so edits made before the Effects panel
     existed keep their file and their thumbnail token, and an older copy of the app reads the file as it is.
-    The same goes for the lens correction while it is off and untouched."""
+    The same goes for the lens correction while it is off and untouched, and for the colour grade and
+    the preset name while a photo has none."""
     data = settings.to_dict()
     if settings.lens.is_default():
         data.pop("lens", None)
+    if settings.grade.is_default():
+        data.pop("grade", None)
+    if not settings.preset:
+        data.pop("preset", None)
     for field in EFFECT_FIELDS:
         if not data.get(field):
             data.pop(field, None)

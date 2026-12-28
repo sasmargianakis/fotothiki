@@ -49,8 +49,8 @@ internal fun Context.cameraOptions(auto: Boolean = false) = with(cameraPrefs) {
         if (auto) getLong("since", Long.MAX_VALUE) else 0L)
 }
 
-private data class CameraItem(val uri: Uri, val name: String, val date: Long,
-                              val bytes: Long, val key: String, val fallback: Long) {
+internal data class CameraItem(val uri: Uri, val name: String, val date: Long,
+                              val bytes: Long, val key: String, val fallback: Long, val folder: String = "") {
     fun captured(file: File): Long {
         if (date > 0) return date
         val exif = runCatching {
@@ -63,7 +63,12 @@ private data class CameraItem(val uri: Uri, val name: String, val date: Long,
     }
 }
 
-private fun Context.scanCamera(options: CameraOptions): List<CameraItem> {
+internal fun Context.folderEnabled(folder: String) =
+    cameraPrefs.getBoolean("folder:$folder", folder.startsWith("DCIM/Camera/", ignoreCase = true))
+
+internal data class PhoneReview(val before: Long, val id: String = java.util.UUID.randomUUID().toString())
+
+internal fun Context.scanCamera(options: CameraOptions, allFolders: Boolean = false): List<CameraItem> {
     val items = mutableListOf<CameraItem>()
     val tables = mutableListOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
     if (options.videos) tables.add(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
@@ -71,19 +76,22 @@ private fun Context.scanCamera(options: CameraOptions): List<CameraItem> {
     val fields = mutableListOf(Columns._ID, Columns.DISPLAY_NAME, Columns.DATE_TAKEN,
         Columns.DATE_ADDED, Columns.SIZE, Columns.DATE_MODIFIED)
     if (Build.VERSION.SDK_INT >= 30) fields.add(Columns.GENERATION_MODIFIED)
+    fields.add(Columns.RELATIVE_PATH)
     for (table in tables) {
-        val where = "${Columns.RELATIVE_PATH} LIKE ? AND ${Columns.IS_PENDING}=0" +
+        val where = "${Columns.IS_PENDING}=0" +
             if (Build.VERSION.SDK_INT >= 30) " AND ${Columns.IS_TRASHED}=0" else ""
         requireNotNull(contentResolver.query(table, fields.toTypedArray(), where,
-            arrayOf("DCIM/Camera/%"), "${Columns.DATE_ADDED} ASC")).use { cursor ->
+            null, "${Columns.DATE_ADDED} ASC")).use { cursor ->
             while (cursor.moveToNext()) {
+                val folder = cursor.getString(fields.lastIndex).orEmpty()
+                if (!allFolders && !folderEnabled(folder)) continue
                 val taken = cursor.getLong(2).takeIf { it > 0 } ?: cursor.getLong(3) * 1000
                 if (taken < options.since) continue
                 val uri = ContentUris.withAppendedId(table, cursor.getLong(0))
                 val size = cursor.getLong(4)
                 val generation = if (Build.VERSION.SDK_INT >= 30) cursor.getLong(6) else 0
                 val key = "$version|$uri|$generation|$size|${cursor.getLong(5)}|$taken"
-                items += CameraItem(uri, cursor.getString(1).orEmpty(), cursor.getLong(2), size, key, taken)
+                items += CameraItem(uri, cursor.getString(1).orEmpty(), cursor.getLong(2), size, key, taken, folder)
             }
         }
     }
@@ -104,8 +112,8 @@ private fun Context.pickedItem(uri: Uri): CameraItem {
     }
 }
 
-private val rawTypes = setOf("dng","arw","cr2","cr3","nef","raf","orf","rw2","pef","srw")
-private val videoTypes = setOf("mp4","mov","m4v","webm","3gp","mkv")
+internal val rawTypes = setOf("dng","arw","cr2","cr3","nef","raf","orf","rw2","pef","srw")
+internal val videoTypes = setOf("mp4","mov","m4v","webm","3gp","mkv")
 
 internal data class UploadReport(val verified: Int, val duplicates: Int, val failed: Int,
                                  val excluded: Int, val remaining: Int, val paused: String, val errors: List<String>) {
@@ -141,9 +149,13 @@ internal class UploadSteps(private val changed: (String, Long, Long, Double?) ->
 
 /** Never write to a content URI. Keep only one staged original, separate from the viewer cache. */
 internal fun Context.uploadCamera(batch: PyObject, options: CameraOptions, picked: List<Uri>?,
-                                  stop: () -> Boolean, show: ((UploadView) -> Unit)? = null,
+                                  stop: () -> Boolean, review: PhoneReview? = null, show: ((UploadView) -> Unit)? = null,
                                   progress: (String) -> Unit): UploadReport {
-    val items = if (picked == null) scanCamera(options) else emptyList()
+    val items = when {
+        review != null -> scanCamera(options, true).filter { it.fallback in 1 until review.before }
+        picked == null -> scanCamera(options)
+        else -> emptyList()
+    }
     val total = picked?.size ?: items.size
     var verified = 0
     var duplicates = 0
@@ -167,7 +179,7 @@ internal fun Context.uploadCamera(batch: PyObject, options: CameraOptions, picke
         UploadSteps { step, done, size, speed -> update(view.copy(step = step, done = done, size = size, speed = speed)) }
     }
     // For the time left: bytes still to send from each file on, and how long the uploaded ones took.
-    val toSend = if (show == null || picked != null) null else LongArray(total + 1).also {
+    val toSend = if (show == null || picked != null || review != null) null else LongArray(total + 1).also {
         for (i in total - 1 downTo 0) {
             val item = items[i]
             val skipped = leftOut(item.name) || (item.key.isNotEmpty() &&
@@ -209,15 +221,16 @@ internal fun Context.uploadCamera(batch: PyObject, options: CameraOptions, picke
             secondsLeft = secondsLeft(i)))
         var label = "File ${i+1}"
         var reason = "Couldn’t read the original."
+        val mediaKey = items.getOrNull(i)?.key.orEmpty()
         try {
             val item = if (picked == null) items[i] else pickedItem(picked[i])
             label = item.name.replace(Regex("[\\p{Cntrl}]"), " ").take(120)
             val ext = item.name.substringAfterLast('.', "").lowercase()
-            if (leftOut(item.name)) {
+            if (review == null && leftOut(item.name)) {
                 excluded++
                 continue
             }
-            if (item.key.isNotEmpty() && batch.callAttr("known", item.key)!!.toBoolean()) {
+            if (review == null && item.key.isNotEmpty() && batch.callAttr("known", item.key)!!.toBoolean()) {
                 duplicates++
                 continue
             }
@@ -238,11 +251,13 @@ internal fun Context.uploadCamera(batch: PyObject, options: CameraOptions, picke
                 fun attempt(): String {
                     update(view.copy(name = label, step = "preparing", done = 0, size = length, speed = null))
                     val start = android.os.SystemClock.elapsedRealtime()
-                    val answer = batch.callAttr("attempt", local.path, item.name, date / 1000.0, item.key, steps).toString()
+                    val answer = if (review != null)
+                        batch.callAttr("check_original", local.path, item.key, review.id, steps).toString()
+                    else batch.callAttr("attempt", local.path, item.name, date / 1000.0, item.key, steps).toString()
                     spent += android.os.SystemClock.elapsedRealtime() - start
                     return answer
                 }
-                reason = "Couldn’t upload to storage."
+                reason = if (review != null) "Couldn’t check storage." else "Couldn’t upload to storage."
                 var result = attempt()
                 if (result == "storage" || result == "timeout") {
                     Thread.sleep(1000)
@@ -259,20 +274,27 @@ internal fun Context.uploadCamera(batch: PyObject, options: CameraOptions, picke
                     "duplicate" -> duplicates++
                     else -> {
                         failed++
+                        if (review == null) batch.callAttr("remember", item.key, result)
                         val failure = when (result) {
+                            "missing" -> "No matching original in the library."
                             "mismatch" -> "Couldn’t verify the stored copy."
                             "timeout" -> "Storage timed out."
                             "denied" -> "Access denied."
                             "invalid" -> "Check file name, destination or library setup."
                             else -> reason
                         }
-                        errors += "$label — $failure"
+                        if (errors.size < 8) errors += "$label — $failure"
+                        if (review != null && result == "storage") {
+                            paused = "Storage unavailable. Check your connection and try again."
+                            break
+                        }
                     }
                 }
             } finally { local.delete() }
         } catch (_: Exception) {
             failed++
-            errors += "$label — $reason"
+            runCatching { batch.callAttr("remember", mediaKey, "unreadable") }
+            if (errors.size < 8) errors += "$label — $reason"
         }
     }
     val remaining = total - verified - duplicates - failed - excluded

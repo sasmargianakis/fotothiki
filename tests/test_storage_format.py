@@ -186,3 +186,15 @@ def test_this_computer_says_what_it_keeps_and_its_own_holding_days():
     this = fmt.device_lines([], chosen, "Studio PC", NOW)[0]
     assert this.sub == "~/Pictures/Photos · keeps chosen folders · 41.0 GB"
     assert this.held == "Held for 14 days: 3 files · 1.0 MB"  # this computer's days, not the storage's
+
+
+def test_inventory_and_finalization_clear_the_last_transfer():
+    for phase, label in ((eng.CHECKING_PREVIEWS, "checking previews"), (eng.CHECKING_THUMBS, "checking thumbnails"),
+                         (eng.CHECKING_DISPLAYS, "checking viewing copies"), (eng.FINALIZING, "finishing sync")):
+        run = ss.Run(phase)
+        normal = card(ss.Status(state=ss.SYNCING), run)
+        first = card(ss.Status(state=ss.SYNCING, joining=True, first_upload=True), run)
+        assert label in normal.title and label in first.sub
+        assert first.bar == normal.bar == -1
+        assert first.current == normal.current == ""
+    assert "123 checked" in fmt.syncing_title(ss.Run(eng.CHECKING_THUMBS, 123))

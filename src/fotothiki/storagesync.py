@@ -1142,6 +1142,7 @@ class StorageSync(QObject):
         self._relay = _Relay(self)
         self._guard = RelayGuard(self._relay)
         self._relay.progress.connect(self._on_progress)
+        self._watchdog = self._timer(60_000, True, self._warn_stalled) if _DESKTOP else None
         self._relay.runDone.connect(self._on_run_done)
         self._relay.taskDone.connect(self._on_task_done)
         self._cancel = threading.Event()
@@ -1735,6 +1736,8 @@ class StorageSync(QObject):
                 done.answers_written = True
                 if mode == "sync":
                     engine.publish_viewer = _DESKTOP
+                    if _DESKTOP:
+                        engine.parallel_inventory = cfg.kind == sc.KIND_SFTP
                     engine.refresh_viewer = refresh_viewer
                     done.summary = engine.sync_once(cancel.is_set)
                     if expire_days and not local_busy():
@@ -1798,6 +1801,8 @@ class StorageSync(QObject):
         self._set_status(state=SYNCING if mode == "sync" else COMPARING)
         self._run_thread = threading.Thread(target=run, name=f"fotothiki-storage-{mode}", daemon=True)
         self._run_thread.start()
+        if self._watchdog is not None:
+            self._watchdog.start()
         self.changed.emit()
         return True
 
@@ -1842,12 +1847,24 @@ class StorageSync(QObject):
         g.questions = views
         return g
 
+    def _warn_stalled(self) -> None:
+        if self._run is not None and not self._closing:
+            log.warning("Storage sync has reported no progress for 60 seconds (phase=%s, count=%d)",
+                        self._run.phase, self._run.done)
+
     def _on_progress(self, run: Run) -> None:
         if self._run_thread is not None and not self._closing:
             self._run = run
+            if self._watchdog is not None:
+                self._watchdog.start()
+            if _DESKTOP and run.phase == codes.READING and self._storage and not self._storage.connected:
+                self._storage = replace(self._storage, connected=True)
+                self.changed.emit()
             self.progressChanged.emit(run)
 
     def _on_run_done(self, done: _Done) -> None:
+        if self._watchdog is not None:
+            self._watchdog.stop()
         thread, self._run_thread = self._run_thread, None
         self._run = None
         if thread is not None:
@@ -2601,6 +2618,8 @@ class StorageSync(QObject):
     def shutdown(self) -> None:
         """The app is closing: stop the timers, stop a running sync and wait briefly for the threads."""
         self._closing = True
+        if self._watchdog is not None:
+            self._watchdog.stop()
         for timer in (self._t_first, self._t_every, self._t_change, self._t_count):
             if timer is not None:
                 timer.stop()

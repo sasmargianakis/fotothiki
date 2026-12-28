@@ -108,6 +108,12 @@ class MainActivity : Activity() {
         // Old local libraries, pending changes and saved sync configuration stay untouched.
         if (sync.real) {
             viewing = true
+            bulkDownload?.takeIf { it.outcome == null }?.let {
+                it.detached = false
+                viewer = it.viewer
+                showBulk(it) { viewerHome() }
+                return
+            }
             page("Fotothiki")
             hint("Opening albums…")
             worker.execute {
@@ -186,6 +192,8 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         if (intent.action == "org.fotothiki.UPLOAD_PROGRESS" && ::viewer.isInitialized)
             manualUpload?.let { showUpload(it) }
+        if (intent.action == "org.fotothiki.BULK_PROGRESS" && ::viewer.isInitialized)
+            bulkDownload?.let { showBulk(it) { viewerSettings() } }
     }
 
     override fun onResume() {
@@ -210,7 +218,12 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         generation++
-        if (viewing) worker.execute { if (::viewer.isInitialized) viewer.callAttr("close") }
+        val run = bulkDownload
+        if (run != null && ::viewer.isInitialized && run.viewer == viewer && run.outcome == null) {
+            // The foreground service owns this session until completion or reattachment.
+            run.listener = null
+            run.detached = true
+        } else if (viewing) worker.execute { if (::viewer.isInitialized) viewer.callAttr("close") }
         sync.listen(null)
         runCatching { (getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).unregisterNetworkCallback(network) }
         super.onDestroy()
@@ -223,8 +236,19 @@ class MainActivity : Activity() {
         super.onSaveInstanceState(out)
     }
 
+    internal var pendingPhoneDelete: List<android.net.Uri>? = null
+
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
         super.onActivityResult(request, result, data)
+        if (request == PHONE_DELETE) {
+            val pending = pendingPhoneDelete
+            pendingPhoneDelete = null
+            if (viewing && (result == RESULT_OK || pending != null)) {
+                if (pending != null && result == RESULT_OK) deleteLegacyFiles(pending, retry = true)
+                else phoneGallery()
+            }
+            return
+        }
         if (viewing && request == CAMERA_PICK) {
             if (result == RESULT_OK && data != null) {
                 val picked = data.clipData?.let { clip -> List(clip.itemCount) { clip.getItemAt(it).uri } }

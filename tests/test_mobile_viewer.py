@@ -192,3 +192,47 @@ def test_settings_and_offline_retry(module, tmp_path, monkeypatch):
     assert len(session.catalogue.photos("Trip")) == 2
     session.close()
     blocked.assert_not_called()
+
+
+def test_bulk_recovers_and_skips_missing_preview(module, tmp_path, monkeypatch):
+    from fotothiki.core.storage.base import NotFound, Offline
+    from test_storagesync_thumbs import jpeg
+
+    store = MemoryStorage()
+    pc = Device(tmp_path, "desktop", store).join()
+    pc.engine.publish_viewer = True
+    for i in range(3):
+        pc.write(f"{i}.jpg", jpeg(colour=(100, 30, i * 80)))
+    pc.sync()
+    opened = Mock(return_value=store)
+    monkeypatch.setattr(module, "_open", opened)
+    monkeypatch.setattr(module.time, "sleep", Mock())
+    session = module.Session(tmp_path, lambda library: ViewerCache(tmp_path / "cache", tmp_path, library))
+    session.connect("{}")
+    session.configure(1000000000, False)
+    photos = list(session.catalogue.subtree())
+    first, second, third = photos
+    read = session.reader.read
+    session.reader.read = Mock(side_effect=[read(layout.thumb_file(first.fingerprint, first.edits)),
+                                            NotFound("missing"), Offline("dropped")])
+    progress = Mock()
+    assert session.bulk(None, progress) == 1
+    assert opened.call_count == 2
+    assert session.cache.lookup(first, "thumb")
+    assert not session.cache.lookup(second, "thumb")
+    assert session.cache.lookup(third, "thumb")
+    session.reader.read = Mock(wraps=session.reader.read)
+    assert session.bulk(None, progress) == 0
+    session.reader.read.assert_called_once_with(layout.thumb_file(second.fingerprint, second.edits))
+    session.remove("all-thumbnails")
+    session.reader.read = Mock(side_effect=Offline("lost"))
+    progress.retrying.return_value = False
+    with pytest.raises(InterruptedError):
+        session.bulk(None, progress)
+    session.configure(1000000000, True)
+    with pytest.raises(Offline, match="Waiting for Wi-Fi"):
+        session.bulk(None, progress)
+    assert opened.call_count == 2
+    session.configure(1000000000, False)
+    assert session.bulk(None, progress) == 0
+    session.close()

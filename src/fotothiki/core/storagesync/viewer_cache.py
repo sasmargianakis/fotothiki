@@ -24,6 +24,10 @@ from . import layout
 from .catalogue import Catalogue, Photo
 from .viewer import ViewerReader
 
+class InvalidPreview(ValueError):
+    """An incomplete or malformed viewing copy."""
+
+
 GB = 1_000_000_000
 LIMITS_GB = (1, 5, 10, 25, 50)
 ALL_THUMBNAILS = "all-thumbnails"
@@ -217,6 +221,10 @@ class ViewerCache:
         """Pin when a group is given. Promote a cached copy without another network request."""
         return self._fetch(reader, photo, kind, group, None)
 
+    def require_bulk_network(self):
+        if self.wifi_only and not self._wifi():
+            raise Offline("Waiting for Wi-Fi.")
+
     def _fetch(self, reader, photo, kind, group, local):
         if reader is not None and reader.library_id != self.library_id:
             raise layout.LayoutError("The cache belongs to another library.")
@@ -231,8 +239,8 @@ class ViewerCache:
         target.parent.mkdir(parents=True, exist_ok=True)
         if not existing and reader is None and local is None:
             raise Offline("This copy is not on the phone.")
-        if not existing and group and self.wifi_only and not self._wifi():
-            raise Offline("Waiting for Wi-Fi.")
+        if not existing and group:
+            self.require_bulk_network()
         with tempfile.NamedTemporaryFile(dir=target.parent, prefix="fetch-", suffix=".part", delete=False) as out:
             temp = Path(out.name)
         try:
@@ -280,15 +288,15 @@ class ViewerCache:
             with temp.open("rb") as stream:
                 header = stream.read(12)
             if header[:4] != b"RIFF" or header[8:] != b"WEBP" or int.from_bytes(header[4:8], "little") + 8 != size:
-                raise ValueError("Incomplete display image.")
+                raise InvalidPreview("Incomplete display image.")
         elif kind in ("thumb", "raw"):
             with temp.open("rb") as stream:
                 tail = b"\xff\xd9" if kind == "thumb" else b"IEND\xaeB`\x82"
                 if size < len(tail) or stream.read(2) != (b"\xff\xd8" if kind == "thumb" else b"\x89P"):
-                    raise ValueError("Invalid image.")
+                    raise InvalidPreview("Invalid image.")
                 stream.seek(-len(tail), os.SEEK_END)
                 if stream.read() != tail:
-                    raise ValueError("Incomplete image.")
+                    raise InvalidPreview("Incomplete image.")
         if not size or (kind == "original" and (size != photo.size or digest.hexdigest() != photo.fingerprint)):
             raise ValueError("Incomplete or changed photo.")
         return size
@@ -300,14 +308,28 @@ class ViewerCache:
         """Retry with the same selection after interruption. Retire stale edits only on success."""
         if not group or (reader is not None and reader.library_id != self.library_id):
             raise ValueError("Choose an offline group in this library.")
+        def pin(photo, kind):
+            self.fetch(reader, photo, kind, group=group)
+            return True
+
+        self.pin_group(group, photos, pin)
+
+    def pin_group(self, group: str, photos: Iterable[Photo], pin: Callable[[Photo, str], bool]) -> int:
+        """A resumable caller may skip unavailable copies. Preserve old pins on partial success."""
+        if not group:
+            raise ValueError("Choose an offline group.")
+        missing = 0
         wanted = set()
         kinds = ("thumb",) if group == ALL_THUMBNAILS else ("thumb", "display")
         for photo in photos:
             for kind in kinds:
-                self.fetch(reader, photo, kind, group=group)
-                wanted.add(self._key(photo, kind))
-        if wanted:  # an empty or renamed folder must not silently unpin saved copies
+                if pin(photo, kind):
+                    wanted.add(self._key(photo, kind))
+                else:
+                    missing += 1
+        if wanted and not missing:  # an empty or renamed folder must not silently unpin saved copies
             self._release(group, wanted)
+        return missing
 
     def save_album(self, reader: ViewerReader, catalogue: Catalogue, folder: str) -> None:
         if catalogue.library_id != self.library_id:

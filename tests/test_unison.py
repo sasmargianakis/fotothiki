@@ -692,7 +692,7 @@ def test_cancel_before_start_runs_nothing(tmp_path):
     assert err.value.code == "cancelled"
 
 
-def test_cancel_sends_sigint_and_returns_a_result(tmp_path):
+def test_cancel_sends_sigint_and_returns_a_result(tmp_path, interruptible_children):
     """On Windows the same promise with CTRL_BREAK: the program is asked to stop and gets to answer."""
     pair = local_pair(tmp_path)
     marker = tmp_path / "got-sigint"

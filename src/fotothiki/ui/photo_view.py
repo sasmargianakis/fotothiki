@@ -418,6 +418,7 @@ class PhotoView(QWidget):
         state.spotViewChanged.connect(self._on_spot_view)
         state.showBeforeChanged.connect(lambda _on: self._schedule())
         session.settingsChanged.connect(self._on_settings)
+        session.previewChanged.connect(self._schedule)
         session.retouchChanged.connect(self.update)
         session.straightenMeasured.connect(self._on_measured)
         loader.loaded.connect(self._on_thumbnail)
@@ -723,7 +724,8 @@ class PhotoView(QWidget):
         """The sliders and spots to render with. The geometry travels separately, in the view geometry."""
         if self._state.show_before:
             return EditSettings()
-        return replace(self._session.settings, crop=CropSettings())
+        shown = self._session.preview or self._session.settings  # a preview rests on the photo while the pointer does
+        return replace(shown, crop=CropSettings())
 
     def _look(self) -> tuple | None:
         """Set while the Remove tool shows its black-and-white Visualize spots view."""

@@ -34,7 +34,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 import numpy as np
 
 from .core import crop as cropmod
-from .core import develop, lens as lensmod, retouch, sidecar, straighten
+from .core import develop, lens as lensmod, lrpresets, retouch, sidecar, straighten
 from .core.crop import CropSettings
 from .core.decode import Source
 from .core.develop import EditSettings
@@ -56,6 +56,7 @@ class EditSession(QObject):
     cropLockChanged = Signal(bool)    # whether dragging the crop frame keeps its shape
     straightenMeasured = Signal(object)  # straighten.Measurement: Auto in the Crop panel was pressed
     retouchChanged = Signal()         # the brush or the selected spot changed (spots: settingsChanged)
+    previewChanged = Signal()         # a preview was set or taken back (see ``set_preview``)
 
     def __init__(self, parent: QObject | None = None, persist: bool = True):
         super().__init__(parent)
@@ -64,6 +65,7 @@ class EditSession(QObject):
         self._settings = EditSettings()
         self._base: EditSettings | None = None  # the current photo's settings as last read from or written to disk
         self._dirty = False
+        self._preview: EditSettings | None = None  # shown on the photo for a moment, never saved
         self._source: Source | None = None
         self._corrected: tuple | None = None  # (source, lens, focal35, corrected Source): see corrected_source()
         self._clipboard: EditSettings | None = None
@@ -88,12 +90,36 @@ class EditSession(QObject):
     def settings(self) -> EditSettings:
         return self._settings
 
+    @property
+    def preview(self) -> EditSettings | None:
+        """Settings the photo view shows instead of the real ones while the pointer rests on something (a preset in
+        the list); None when there is none. They are not the photo's edits: not saved, not counted as unsaved."""
+        return self._preview
+
+    def set_preview(self, settings: EditSettings | None) -> None:
+        """Show ``settings`` on the open photo without changing it, or (None) put the photo back. Any real change to
+        the photo's settings, or another photo, also takes the preview away."""
+        if settings is not None:
+            settings = EditSettings.from_dict(settings.to_dict())
+            if self._photo is None or settings == self._settings:
+                settings = None
+        if settings == self._preview:
+            return
+        self._preview = settings
+        self.previewChanged.emit()
+
+    def _drop_preview(self) -> None:
+        if self._preview is not None:
+            self._preview = None
+            self.previewChanged.emit()
+
     def set_photo(self, path: Path | None) -> None:
         """Switch to ``path`` (or to nothing): save pending edits of the old photo, load the new one's."""
         path = Path(path) if path is not None else None
         if path == self._photo:
             return
         self.flush()
+        self._drop_preview()
         self._photo = path
         self._source = None
         self._corrected = None
@@ -160,9 +186,9 @@ class EditSession(QObject):
         self.set_settings(replace(self._settings, **fields))
 
     def reset(self) -> None:
-        """Put the six Light sliders and the lens correction back (both are on the Edit panel); the
-        effects, the crop and the spots stay."""
-        self.set_settings(self._settings.with_tone(EditSettings()).with_lens(EditSettings()))
+        """Put the six Light sliders and the lens correction back (both are on the Edit panel), and take a preset's
+        colour grade and name off; the effects, the crop and the spots stay."""
+        self.set_settings(lrpresets.without_preset(self._settings.with_tone(EditSettings()).with_lens(EditSettings())))
 
     def set_lens(self, lens: LensSettings) -> None:
         """Set the lens correction (undo, saving and the signals work as for the sliders)."""
@@ -176,6 +202,7 @@ class EditSession(QObject):
         settings = EditSettings.from_dict(settings.to_dict())  # clamp and round like a loaded file
         if self._photo is None or settings == self._settings:
             return
+        self._preview = None  # the real settings changed: the view follows them (settingsChanged)
         self._settings = settings
         self._dirty = True
         self._timer.start()

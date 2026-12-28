@@ -429,3 +429,16 @@ STORAGE_CONFIRM_W = 460     # turn off / empty the storage's holding folder
 STORAGE_KEEP_W = 520        # What this computer keeps
 STORAGE_KEEP_TREE_H = 250   # its list of folders
 STORAGE_NAV_PX = 20         # the ‹ › of the question counter
+
+# Presets: the panel, the list in it and in the Apply dialogs
+PRESET_ROW_H = 28
+PRESET_NOTE_PAD = 4            # above and below the "Not carried over" note under an applied preset
+PRESET_FIELD_H = 30            # the search field
+PRESET_PREVIEW_MS = 300        # a preset is shown on the photo after the pointer has rested on it this long
+PRESET_UNDO_MS = 8000          # "Deleted … Undo" stays this long
+PRESET_APPLY_W = 860           # the Apply a preset dialog
+PRESET_APPLY_LIST_W = 300
+PRESET_APPLY_LIST_H = 380
+PRESET_PICTURE_PX = 220        # the Before / After pictures in the Apply dialog (long side of the box)
+PRESET_RENDER_PX = 520         # the long side they are rendered at (twice, for sharpness on HiDPI)
+PRESET_DIALOG_W = 480          # Import progress / result, Export and the confirmation

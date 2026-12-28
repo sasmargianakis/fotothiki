@@ -61,7 +61,8 @@ private fun MainActivity.uploadBar(parent: LinearLayout, height: Int) =
 internal fun MainActivity.cameraPage() {
     manualUpload?.let { showUpload(it); return }
     page("Camera uploads", { viewerSettings() })
-    hint("DCIM/Camera → Mobile/dd-mm-YYYY")
+    hint("Selected folders → Mobile/dd-mm-YYYY")
+    button("Phone folders") { cameraAccess("folders") }
     hint("Upload originals to your connected library. Removing a camera photo never deletes an upload.")
     val options = cameraOptions()
     val auto = cameraPrefs.getBoolean("auto", false)
@@ -99,7 +100,7 @@ internal fun MainActivity.cameraPage() {
     hint("Verified means the original matched its copy on storage. Duplicates are skipped. Keep a separate backup.")
 }
 
-private fun MainActivity.cameraAccess(action: String) {
+internal fun MainActivity.cameraAccess(action: String) {
     val permissions = if (action == "pick") listOf(ACCESS_MEDIA_LOCATION) else cameraOptions().permissions()
     val missing = permissions.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
     if (missing.isEmpty()) cameraReady(action)
@@ -121,6 +122,8 @@ internal fun MainActivity.cameraPermissionResult() {
 }
 
 private fun MainActivity.cameraReady(action: String) {
+    if (action == "gallery") return phoneGallery()
+    if (action == "folders") return phoneFolders()
     if (action == "auto") {
         fun enable(since: Long) {
             cameraPrefs.edit().putLong("since", since).putBoolean("auto", true).apply()
@@ -158,12 +161,12 @@ private fun MainActivity.cameraReady(action: String) {
     } else cameraRun(null)
 }
 
-internal fun MainActivity.cameraRun(picked: List<Uri>?) {
+internal fun MainActivity.cameraRun(picked: List<Uri>?, review: PhoneReview? = null) {
     if (!cameraBusy.compareAndSet(false, true)) {
         message("Another camera upload is running.")
         return
     }
-    val run = ManualUpload(cameraOptions(), picked)
+    val run = ManualUpload(cameraOptions(), picked, review)
     manualUpload = run
     try {
         startForegroundService(Intent(this, CameraService::class.java))
@@ -180,7 +183,8 @@ internal fun MainActivity.cameraRun(picked: List<Uri>?) {
 }
 
 internal fun MainActivity.showUpload(run: ManualUpload) {
-    page("Camera uploads", { if (run.report == null) viewerSettings() else cameraPage() })
+    val review = run.review
+    page(if (review == null) "Camera uploads" else "Verify originals", { if (run.report == null) viewerSettings() else cameraPage() })
     val status = heading("")
     // Everything that only shows while the upload runs; the end screen hides it.
     val live = panel(body)
@@ -213,9 +217,9 @@ internal fun MainActivity.showUpload(run: ManualUpload) {
         status.text = when {
             stopping -> STOPPING
             waiting != null || view == null -> waiting.orEmpty()
-            else -> "Uploading ${view.index + 1} of ${view.total}"
+            else -> (if (review != null) "Checking " else "Uploading ") + "${view.index + 1} of ${view.total}"
         }
-        detail.text = if (stopping) "The file being uploaded is finished and checked first, so nothing is left " +
+        detail.text = if (review != null) "Reading back originals. No files are uploaded or deleted." else if (stopping) "The file being uploaded is finished and checked first, so nothing is left " +
             "half-uploaded. The rest stays on the phone for the next upload."
         else "You can turn off the screen or leave Fotothiki. Completed uploads stay on storage."
         if (stopping && stop.isEnabled) {
@@ -234,7 +238,7 @@ internal fun MainActivity.showUpload(run: ManualUpload) {
         val bytes = " · ${mb(view.done)} of ${mb(view.size)} MB"
         what.text = when (view.step) {
             "sending" -> "Sending$bytes"
-            "checking" -> "Checking the upload$bytes"
+            "checking" -> "Checking storage$bytes"
             else -> "Preparing"
         }
         speed.text = view.speed?.let(::speedText).orEmpty()
@@ -259,6 +263,12 @@ internal fun MainActivity.showUpload(run: ManualUpload) {
             live.visibility = View.GONE
             bottom.removeAllViews()
             status.text = result
+            if (review != null) {
+                detail.text = "Only matches from this check will count. Nothing was deleted."
+                button("Review checked photos", primary = true) { phoneGallery(review) }
+                return
+            }
+            button("View phone photos") { cameraAccess("gallery") }
             detail.text = "Only verified files were newly uploaded and checked. Review skipped or failed files before freeing space."
             button("View albums") { viewerHome(true) }
         }

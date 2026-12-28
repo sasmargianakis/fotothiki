@@ -1,5 +1,58 @@
 # Changelog
 
+## 2.5.0 (2026-12-28)
+
+### Desktop
+
+- **Presets**: a new button on the right rail. Import Lightroom develop presets (`.lrtemplate` and `.xmp`)
+  straight from a `.zip`, `.rar`, `.7z` or `.tar` file, a folder, or by dropping them on the panel. They are
+  kept in the groups of the pack, with a search. Rest the pointer on a preset to see it on the photo; click
+  to apply it. A `.rar` or `.7z` file needs an unpacker on the computer (unar, 7-Zip or unrar).
+- **Apply preset…** on the right-click menu of the selected photos, and **Apply preset to folder…** on a
+  folder, put one preset on many photos, with a before and after picture, progress, Cancel and Undo.
+- **Export** gives back the original preset files in a zip, for Fotothiki on another computer or for
+  Lightroom. **Delete** removes a preset with Undo; photos that use it keep their look.
+- A preset brings what the sliders cannot do: tone curves, the colour mixer, black and white, split toning
+  and a white balance shift. The looks are close to Lightroom's, not identical. Sharpening, graduated and
+  radial filters, brushes, camera calibration and lens profiles are not carried over; a note under the
+  preset says so.
+- **Copy edit settings** and **Paste** carry a preset's look. **Reset** on the Edit panel also takes a
+  preset's colours off. [#30](https://github.com/sasmargianakis/fotothiki/issues/30)
+- **Panorama:** select two or more overlapping photos in the grid, right-click and choose **Merge into a
+  panorama…**. A window shows the joined picture first. **Auto crop** cuts the uneven edges away. The
+  panorama is saved as a new JPEG next to the first photo (`IMG_1234-Pano.jpg`) with that photo's Light and
+  Effects sliders and its preset, and Fotothiki then asks whether to keep the single photos or move them to the Trash.
+  Photos that do not overlap with the others are named and left out.
+  [#27](https://github.com/sasmargianakis/fotothiki/issues/27)
+- **Storage sync** now shows when it is checking previews, thumbnails and viewing copies or finishing
+  the sync. Previously, the progress bar could stay full with the last photo's name on screen for several
+  minutes. Storage now shows **Connected** as soon as Fotothiki verifies the library.
+- Automatic syncs reuse recent checks for viewing copies. Over SFTP, Fotothiki checks several folders
+  at once and saves progress so it can resume an interrupted check. **Sync now** still checks for and
+  repairs missing viewing copies. [#29](https://github.com/sasmargianakis/fotothiki/issues/29)
+
+### Windows
+
+The Windows installer now has Presets and Panorama like the other systems, and two fixes already available
+in the updated 2.4.0 builds for macOS and Linux.
+
+- In **Previews only** mode, Fotothiki keeps up to 4 GB of recently used originals downloaded for viewing
+  or export. It clears older cached copies first and protects files in use during the session. Viewing a
+  photo preserves its modification time, which Fotothiki uses when the date taken is missing.
+  [#32](https://github.com/sasmargianakis/fotothiki/issues/32)
+- When you enter an S3 address starting with `http://`, the warning explains that your photos travel
+  unencrypted and recommends HTTPS. [#33](https://github.com/sasmargianakis/fotothiki/issues/33)
+
+### Android
+
+- **Phone** in Your albums shows local photos by day, upload status and sizes, even offline.
+  Choose which folders to upload. **Free up space** checks stored originals against local files
+  before showing how much space you could recover. Long-press a thumbnail to select multiple files and choose **Delete from phone**. Android 11 and newer ask once per selection. Library copies stay intact. [#28](https://github.com/sasmargianakis/fotothiki/issues/28)
+- **Download all thumbnails** and a folder's **Offline** download keep running when the screen turns off
+  or you switch apps. You can stop the download from the notification. The download page shows the
+  percentage complete, how many photos are left and when Fotothiki is waiting for Wi-Fi.
+  This fix was also included in the updated 2.4.0 APK. [#31](https://github.com/sasmargianakis/fotothiki/issues/31)
+
 ## 2.4.0 (2026-12-22)
 
 ### Windows
@@ -24,6 +77,10 @@
   two photos with "Waiting for a connection".
 - **Camera uploads** you start yourself now show the file they are on, its speed and the time left. **Stop**
   answers at once and says that the current file is finished first.
+- **Download all thumbnails** and a folder's **Offline** download keep running when the screen turns off or
+  you switch apps, with a notification. Before, they stopped with "Download paused". The page now shows a
+  progress bar, the photo it is on of how many, and how many are left, and says so when it is waiting for
+  Wi-Fi. (In the 2.4.0 APK from 2026-12-24.)
 
 ## 2.3.0 (2026-12-18)
 

@@ -116,10 +116,21 @@ def current_line(run: Run | None) -> str:
     return arrow + run.path
 
 
+_STAGES = {
+    status_codes.CHECKING_PREVIEWS: "checking previews",
+    status_codes.CHECKING_THUMBS: "checking thumbnails",
+    status_codes.CHECKING_DISPLAYS: "checking viewing copies",
+    status_codes.FINALIZING: "finishing sync",
+}
+
+
 def syncing_title(run: Run | None) -> str:
     """"Syncing · 5 of 12" while files move, a plainer sentence while it looks."""
     if run is None or run.phase == status_codes.LOOKING:
         return "Syncing · looking for changes"
+    if run.phase in _STAGES:
+        count = f" · {format_count(run.done)} checked" if run.done else ""
+        return "Syncing · " + _STAGES[run.phase] + count
     if run.phase == status_codes.READING:
         return "Syncing · reading the storage"
     if run.phase == status_codes.COMPARING:
@@ -227,8 +238,9 @@ def top_card(status: Status, run: Run | None = None, storage: StorageInfo | None
             return TopCard(title + " paused", "It carries on where it stopped when you press Resume.", "sync",
                            button="Resume", action=A_RESUME, main=True, note=FIRST_UPLOAD_NOTE)
         if status.state == SYNCING:
-            sub = progress_line(run)
-            return TopCard(title, sub, "sync", bar=progress_percent(run), current=current_line(run),
+            stage = run is not None and run.phase in _STAGES
+            sub = syncing_title(run) if stage else progress_line(run)
+            return TopCard(title, sub, "sync", bar=-1 if stage else progress_percent(run), current=current_line(run),
                            button="Pause", action=A_PAUSE, note=FIRST_UPLOAD_NOTE)
         return TopCard(title, "Carries on in a moment.", "sync", bar=0, button="Pause", action=A_PAUSE,
                        note=FIRST_UPLOAD_NOTE)

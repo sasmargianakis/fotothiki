@@ -40,7 +40,7 @@ Items marked "not verified" were not checked against the actual 2.0.0 artifact.
 
 | Component | Version | Licence (SPDX) | Copyright line | Licence text in `licenses/` | Upstream |
 |---|---|---|---|---|---|
-| Fotothiki (this project) | 2.4.0 | GPL-3.0-or-later | Copyright (C) 2026 Stylianos Asmargianakis, Guru-host | `LICENSE` (top level) | this repository |
+| Fotothiki (this project) | 2.5.0 | GPL-3.0-or-later | Copyright (C) 2026 Stylianos Asmargianakis, Guru-host | `LICENSE` (top level) | this repository |
 | PySide6-Essentials (Qt for Python) and shiboken6 | 6.12.1 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only (also offered commercially) | Copyright (C) The Qt Company Ltd. | `LGPL-3.0.txt`, `../LICENSE` (GPL-3.0) | https://code.qt.io/cgit/pyside/pyside-setup.git (tag v6.12.1) |
 | Qt (the shared libraries inside PySide6: Core, DBus, Gui, Network, OpenGL, OpenGLWidgets, Svg, Widgets, plus plugins) | 6.12.1 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only (also offered commercially) | Copyright (C) The Qt Company Ltd. and others | `LGPL-3.0.txt`, `../LICENSE` | https://download.qt.io/official_releases/qt/6.12/6.12.1/ |
 | numpy (with OpenBLAS, LAPACK, pocketfft, Highway, x86-simd-sort, SVML, libdivide and others) | 2.5.5 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | Copyright (c) 2005-2025, NumPy Developers; others in the files | `numpy/` (all of the wheel's licence files, same layout) | https://numpy.org |
@@ -48,6 +48,7 @@ Items marked "not verified" were not checked against the actual 2.0.0 artifact.
 | rawpy | 0.28.0 | MIT | Copyright (c) 2014 Maik Riechert | `python/rawpy-LICENSE.txt` | https://github.com/letmaik/rawpy |
 | LibRaw (inside rawpy) | 0.22.2 | LGPL-2.1 (chosen from "LGPL-2.1 or CDDL-1.0") | Copyright (C) 2008-2025 LibRaw LLC | `LGPL-2.1.txt`, `native/LibRaw-COPYRIGHT.txt` | https://www.libraw.org |
 | onnxruntime | 1.32.0 | MIT (plus the third-party components of its notices file) | Copyright (c) Microsoft Corporation | `python/onnxruntime-LICENSE.txt`, `python/onnxruntime-ThirdPartyNotices.txt` | https://onnxruntime.ai |
+| opencv-python-headless (OpenCV, with the libraries listed under "Python-level components") | 5.1.0.95 | Apache-2.0 (OpenCV); MIT (the Python packaging); the licences of the libraries it carries, among them LGPL-2.1-or-later (FFmpeg) | Copyright (C) 2000-2026, OpenCV Foundation, Intel Corporation and others; Copyright (c) Olli-Pekka Heinisuo (packaging) | `python/opencv-python-headless-LICENSE.txt`, `python/opencv-python-headless-LICENSE-3RD-PARTY.txt`, `Apache-2.0.txt`, `LGPL-2.1.txt` | https://github.com/opencv/opencv-python |
 | QtAwesome | 1.4.2 | MIT | Copyright (c) 2015 The Spyder development team | `python/QtAwesome-LICENSE.txt` | https://github.com/spyder-ide/qtawesome |
 | QtPy | 2.4.3 | MIT | Copyright (c) 2011- QtPy contributors and others | `python/QtPy-LICENSE.txt`, `python/QtPy-AUTHORS.md` | https://github.com/spyder-ide/qtpy |
 | packaging | 26.4 | Apache-2.0 OR BSD-2-Clause | Copyright (c) Donald Stufft and individual contributors | `python/packaging-LICENSE.txt`, `python/packaging-LICENSE.BSD.txt`, `Apache-2.0.txt` | https://github.com/pypa/packaging |
@@ -110,6 +111,15 @@ copyright file is in `licenses/linux-system/`. GTK is not in this build.
   copyleft component, Eigen, under MPL-2.0 (file-level copyleft; the library is used unmodified; its source is
   at https://gitlab.com/libeigen/eigen and Microsoft states that source of its third-party components is
   offered at http://3rdpartysource.microsoft.com). Everything else in that file is permissive.
+- **opencv-python-headless** (panoramas; from 2.5.0): the wheel carries OpenCV (Apache-2.0) and
+  the libraries OpenCV is built with. Their texts are in `licenses/python/opencv-python-headless-LICENSE-3RD-PARTY.txt`,
+  copied unchanged from the wheel: FFmpeg (LGPL-2.1-or-later, linked as shared libraries `libavcodec`, `libavformat`,
+  `libavutil`, `libswscale`, `libswresample`, which can be replaced; source at https://ffmpeg.org), libvpx, libaom,
+  dav1d, libavif, libpng, libjpeg-turbo, libwebp, libtiff, OpenJPEG, zlib, OpenBLAS and the GCC runtime libraries
+  libgfortran and libquadmath (GPL-3.0-or-later with the GCC runtime exception). The libraries are those of the Linux x86_64
+  wheel. The macOS arm64 and Windows x64 wheels of 5.1.0.95 carry the same two licence files (the Windows ones
+  differ in line ends only); the libraries inside those two wheels have not been listed one by one. Fotothiki uses OpenCV's feature matching, camera
+  estimation, projection and seam finding and none of its video code.
 - **PyInstaller**: the bootloader (the `fotothiki` executable stub) is GPL-2.0-or-later with the "Bootloader
   Exception": the authors give unlimited permission to link or embed the compiled bootloader and related files
   in combinations with other programs and to distribute those combinations without any restriction from the use
@@ -579,10 +589,10 @@ Fotothiki starts them as programs of their own. The installed folder holds `THIR
 | restic (`restic.exe`) | 0.20.0 | BSD-2-Clause | Copyright (c) 2014, Alexander Neumann and the restic authors | https://github.com/restic/restic/blob/v0.20.0/LICENSE | https://github.com/restic/restic/tree/v0.20.0 |
 | Unison (`unison.exe`) | 2.54.0 | GPL-3.0-or-later | Copyright Benjamin C. Pierce and the Unison authors | `unison-LICENSE.txt` in the installed folder | https://github.com/bcpierce00/unison/tree/v2.54.0 |
 
-## Android app (2.3.0)
+## Android app (2.5.0)
 
-The APK `Fotothiki-2.3.0-android-arm64.apk` is built with Chaquopy from `mobile/app/` and carries Fotothiki's
-own `core/` code, a Python runtime and the packages below. The versions are those the 2.3.0 release build
+The APK `Fotothiki-2.5.0-android-arm64.apk` is built with Chaquopy from `mobile/app/` and carries Fotothiki's
+own `core/` code, a Python runtime and the packages below. The versions are those the 2.5.0 release build
 installed (read from its package metadata). The licences are those the upstream projects state; the
 licence files inside the Android wheels were **not verified**, and the texts are those in `licenses/`
 where the same licence is already there, otherwise "see upstream". The app shows the components and the
@@ -591,7 +601,7 @@ this table).
 
 | Component | Version | Licence (SPDX) | Upstream |
 |---|---|---|---|
-| Fotothiki (`core/`, the storage sync manager, the phone's own code) | 2.3.0 | GPL-3.0-or-later | this repository |
+| Fotothiki (`core/`, the storage sync manager, the phone's own code) | 2.5.0 | GPL-3.0-or-later | this repository |
 | Chaquopy (Gradle plugin and runtime) | 17.2.0 | MIT | https://github.com/chaquo/chaquopy |
 | CPython runtime and standard library (with OpenSSL and SQLite as built by Chaquopy; versions not verified) | 3.13 | PSF-2.0; OpenSSL: Apache-2.0; SQLite: public domain | https://www.python.org |
 | numpy (with `chaquopy_openblas` 0.2.20 and `chaquopy_libgfortran` 4.9) | 1.26.2 | BSD-3-Clause; OpenBLAS: BSD-3-Clause; libgfortran: GPL-3.0-or-later WITH GCC-exception-3.1 | https://numpy.org |

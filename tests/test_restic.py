@@ -395,7 +395,7 @@ def test_cancel_during_backup_leaves_repo_usable(r, tmp_path, photos, monkeypatc
     r.check()
 
 
-def test_cancel_stops_a_silent_process(tmp_path):
+def test_cancel_stops_a_silent_process(tmp_path, interruptible_children):
     """A restic that prints nothing (a stalled connection) must still be cancellable."""
     fake = fake_program(
         tmp_path / "slow-restic",

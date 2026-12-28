@@ -207,3 +207,28 @@ def test_an_edit_made_while_its_photo_renders_is_not_published(tmp_path, two, mo
     monkeypatch.setattr(derivatives, "generate", generate)
     pc.sync()  # the edit goes up, then its copies
     assert derived(storage) == expected(pc)  # the edited copies; the unedited ones were never made
+
+
+def test_sftp_parallel_inventory_and_repair(tmp_path, sftp_server):
+    from fotothiki.core.storage.sftp import SftpStorage
+
+    server = sftp_server
+    folder = server.make_folder(f"t-{secrets.token_hex(6)}")
+    storage = SftpStorage(server.host, server.port, server.user, folder, server.key_file, server.known_hosts)
+    try:
+        storage.check_abilities()
+        pc = desktop(tmp_path, "pc", storage).join()
+        with_library(tmp_path, pc)
+        pc.engine.publish_viewer = pc.engine.parallel_inventory = True
+        pc.sync()
+        want = expected(pc)
+        assert derived(storage) == want
+        pc.engine.refresh_viewer = True
+        assert made(pc.sync()) == 0
+        missing = next(path for path in want if path.startswith(layout.DISPLAYS))
+        assert storage.delete(missing)
+        assert made(pc.sync()) == 1
+        assert derived(storage) == want
+        assert not any(t.name.startswith("storage-inventory") for t in threading.enumerate())
+    finally:
+        storage.close()

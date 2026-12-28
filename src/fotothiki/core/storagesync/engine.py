@@ -42,6 +42,7 @@ from pathlib import Path
 
 from .. import fsutil, held, legacy, neversync, noreplace, winnames
 from ..storage_status import (
+    CHECKING_PREVIEWS, CHECKING_THUMBS, CHECKING_DISPLAYS, FINALIZING,
     PREVIEWING, NOT_SET_UP, MISSING, EMPTY, NO_LIBRARY, OTHER_LIBRARY, COPIED,
     OUTDATED, NEWER, RUNNING, NOT_EMPTY, CONFLICT, SETTINGS, BIG_DELETE,
     LOST_SETTINGS, WENT_BACK, DELETED_ELSEWHERE, TWO_PLACES, PLACE_MINE, PLACE_THEIRS, HERE, THERE,
@@ -374,6 +375,7 @@ class Engine:
         # Thumbnails with edits (#4): ``make_thumb(path, settings bytes, is_preview=...)`` makes one from an
         # original here, or from a preview here; made and brought only while some device keeps previews.
         self.make_thumb = make_thumb
+        self.parallel_inventory = False
         self.publish_viewer = False  # enabled by the desktop manager only
         self.refresh_viewer = False
         self._thumbs_wanted: dict[str, tuple[str, str]] | None = None  # this sync's: name -> (fingerprint, code)
@@ -508,10 +510,13 @@ class Engine:
         if self._again:  # a move met an edit made elsewhere: bring that edit to the new place right away
             self._write_records()
             self._carry_out(self._plan())
+        if self.publish_viewer:
+            self._report(Progress(CHECKING_PREVIEWS), now=True)
         self._write_records()
         self._previews()
         if self.publish_viewer:
             self._backfill_viewer()
+            self._report(Progress(FINALIZING), now=True)
         self._finish()
         return self.summary
 
@@ -527,6 +532,8 @@ class Engine:
         state.put("batch", stamp)
         self._eng = EngineStorage(self.storage, state.device, stamp)
         self._check_storage()
+        if self.publish_viewer:
+            self._report(Progress(READING), now=True)
         self._write_records()  # what a killed sync did and had not written down yet
         self._check_own_records()
         self._read_records()
@@ -2869,25 +2876,112 @@ class Engine:
         folders = [layout.THUMBS, layout.DISPLAYS]
         if any(is_raw(Path(path)) for paths in photos.values() for path in paths):
             folders.append(layout.PREVIEWS)
-        available = set()
+        # Only desktop publishing uses this inventory. Never use it to remove files or
+        # decide whether a library original is safe. Manual sync still repairs lost copies.
+        available: set[str] = set()
+        self._cached_folders: set[str] = set()
+        # A batch timestamp has only second precision. Use a separate id so two
+        # manual syncs in the same second cannot share an incomplete repair pass.
+        self._inventory_id = self.state.get("inventory_id") or secrets.token_hex(8)
+        self.state.put("inventory_id", self._inventory_id)
+        inventory = {}
         for folder in folders:
-            for entry in self.eng.list(folder, recursive=True):
-                self._check_cancel()
-                if not entry.is_dir and entry.size > 0:
-                    available.add(entry.path)
+            names, checked = self._viewer_inventory(folder)
+            inventory[folder] = (names, checked)
+            available.update(names)
 
         if self.preview_workers > 1 or (self.preview_uploads or self.transfers) > 1:
             failed = self._backfill_together(photos, available)
         else:
             failed = self._backfill_one_at_a_time(photos, available)
+        # Include successful uploads and copies confirmed on another device. Do not
+        # extend the lifetime of an older listing when adding individual names.
+        for folder, (names, checked) in inventory.items():
+            current = {name for name in available if name.startswith(folder + "/")}
+            if current != names:
+                self._save_inventory(folder, current, checked)
+        self.state.put("inventory_id", None)
+        self.state.put("inventory_partial", None)
         if failed:
             self.summary.notes.append(f"Could not make viewing copies for {failed} items.")
         if self._records_complete and not self.summary.left:
             self.state.put(checkpoint, cursors)
 
-    # The steps of one browsing copy, shared by both ways of making them. Everything that reads the database or
-    # looks at the library runs on the sync's own thread; only ``_render_viewer`` and the upload itself may run on
-    # a worker.
+    def _save_inventory(self, folder: str, names: set[str], checked: float) -> None:
+        self.state.put("inventory:" + folder, json.dumps([checked, self._inventory_id, sorted(names)]))
+
+    def _viewer_inventory(self, folder: str) -> tuple[set[str], float]:
+        """Checkpoint each completed tree. An interrupted listing never replaces a good one."""
+        phase = {layout.THUMBS: CHECKING_THUMBS, layout.DISPLAYS: CHECKING_DISPLAYS,
+                 layout.PREVIEWS: CHECKING_PREVIEWS}[folder]
+        self._report(Progress(phase), now=True)
+        self._check_cancel()
+        now = self.clock()
+        cached = self.state.get("inventory:" + folder)
+        if cached:
+            checked, batch, names = json.loads(cached)
+            resume = batch == self._inventory_id
+            if (resume or not self.refresh_viewer) and 0 <= now - checked < held.DAY:
+                self._cached_folders.add(folder)
+                return set(names), checked
+        if self.parallel_inventory:
+            found, checked = self._list_viewer_shards(folder, phase, now)
+            with self.state:
+                self._save_inventory(folder, found, checked)
+                self.state.put("inventory_partial", None)
+            return found, checked
+        found = set()
+        for entry in self.eng.list(folder, recursive=True):
+            self._check_cancel()
+            if not entry.is_dir and entry.size > 0:
+                found.add(entry.path)
+                self._report(Progress(phase, len(found)))
+        self._save_inventory(folder, found, now)
+        return found, now
+
+    def _list_viewer_shards(self, folder: str, phase: str, now: float) -> tuple[set[str], float]:
+        """SFTP has a channel pool. List hash folders concurrently, keeping SQLite
+        and progress on the owner thread. Only two hex digits are valid here."""
+        completed: set[str] = set()
+        found: set[str] = set()
+        checked = now
+        partial = self.state.get("inventory_partial")
+        if partial:
+            token, tree, started, paths, names = json.loads(partial)
+            if token == self._inventory_id and tree == folder and 0 <= now - started < held.DAY:
+                completed.update(paths)
+                found.update(names)
+                checked = started
+                self._report(Progress(phase, len(found)), now=True)
+        pending = deque()
+        for entry in self.eng.list(folder):
+            self._check_cancel()
+            prefix = entry.path.rsplit("/", 1)[-1]
+            if entry.is_dir and len(prefix) == 2 and all(c in "0123456789abcdef" for c in prefix):
+                if entry.path not in completed:
+                    pending.append(entry.path)
+
+        def fetch(path: str) -> tuple[str, set[str]]:
+            return path, {e.path for e in self.eng.list(path) if not e.is_dir and e.size > 0}
+
+        running = set()
+        with ThreadPoolExecutor(max_workers=4, thread_name_prefix="storage-inventory") as pool:
+            while pending or running:
+                self._check_cancel()
+                while pending and len(running) < 4:
+                    running.add(pool.submit(fetch, pending.popleft()))
+                ready, running = wait(running, return_when=FIRST_COMPLETED)
+                for future in ready:
+                    path, names = future.result()
+                    completed.add(path)
+                    found.update(names)
+                    self._report(Progress(phase, len(found)))
+                    # At most eight checkpoints per tree. A directory only counts
+                    # after a complete listing, even when other workers fail.
+                    if len(completed) % 32 == 0:
+                        snapshot = [self._inventory_id, folder, checked, sorted(completed), sorted(found)]
+                        self.state.put("inventory_partial", json.dumps(snapshot))
+        return found, checked
 
     def _viewer_job(self, path: str, content: str, available: set[str]) -> tuple[Path, bytes | None, tuple[str, ...]] | None:
         """What the photo at ``path`` still needs: ``(original, settings, the names it should have)``, or None
@@ -2899,6 +2993,11 @@ class Engine:
             return None
         data = self._viewer_settings(path)
         wanted = derivatives.names(source, content, data)
+        # A cached miss may already have been published by a different desktop.
+        for name in wanted:
+            if name not in available and name.rsplit("/", 2)[0] in self._cached_folders:
+                if self._viewer_there(name):
+                    available.add(name)
         if all(name in available for name in wanted):
             return None
         return source, data, wanted
@@ -3189,6 +3288,8 @@ class Engine:
                     there.add(h)
         if self.previews_dir is not None:
             self._bring_previews(photos, there)
+        if self.publish_viewer:
+            self._report(Progress(CHECKING_THUMBS), now=True)
         self._thumbs(photos)
 
     def _original_here(self, content: str) -> tuple[Disk, Path] | None:

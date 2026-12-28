@@ -25,6 +25,7 @@ from ..galleries import GalleryManager
 from ..foldersizes import FolderSizes
 from ..state import AppState
 from ..sync import SyncManager
+from ..presets_batch import PresetsBatch
 from ..straighten_batch import StraightenBatch
 from .backup_page import BackupPage
 from .breadcrumb import BreadcrumbBar
@@ -39,6 +40,7 @@ from .photo_grid import PhotoGrid
 from .photo_view import PhotoView
 from .sync_page import SyncPage
 from .move_bar import MoveBar
+from .preset_bar import PresetBar
 from .straighten_bar import StraightenBar
 from .widgets import EmptyState, IconWidget, SegmentedControl, transparent
 
@@ -224,6 +226,11 @@ class ContentArea(QFrame):
         self.grid.autoStraightenRequested.connect(lambda: self.straighten.start(state.selection))
         self.straighten_bar.selectRequested.connect(self.grid.select_paths)
         self.straighten_bar.resized.connect(self._place_straighten_bar)
+        # Apply preset: started from the Presets panel, the grid's menu or the folder menu; the bar floats there too
+        self.presets_batch = PresetsBatch(session, self)
+        self.preset_bar = PresetBar(self.presets_batch, self._stack)
+        state.folderChanged.connect(lambda _f: None if self.presets_batch.running else self.preset_bar.hide())
+        self.preset_bar.resized.connect(self._place_preset_bar)
         self._stack.installEventFilter(self)
 
         grid_page = transparent(QWidget())
@@ -302,6 +309,7 @@ class ContentArea(QFrame):
     def eventFilter(self, obj, event) -> bool:
         if obj is self._stack and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
             self._place_straighten_bar()
+            self._place_preset_bar()
             self._place_move_bar()
             self._place_tag_bar()
         if obj is getattr(self, "_pages", None) and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
@@ -331,10 +339,18 @@ class ContentArea(QFrame):
         bar.adjustSize()
         bar.move((self._stack.width() - bar.width()) // 2, self._stack.height() - bar.height() - theme.FLOAT_BAR_GAP)
 
+    def _place_preset_bar(self) -> None:
+        """Where the straighten bar is; the two never show together (one batch runs at a time), and the bars that
+        float over the same place stay above them."""
+        bar = self.preset_bar
+        bar.adjustSize()
+        bar.move((self._stack.width() - bar.width()) // 2, self._stack.height() - bar.height() - theme.FLOAT_BAR_GAP)
+
     def attach_move_bar(self, actions) -> None:
         """The bar for Cut / Paste and moves floats over the bottom of the grid, as the straighten bar does."""
         self.move_bar = MoveBar(actions, self._stack)
         self.move_bar.resized.connect(self._place_move_bar)
+        self.preset_bar.resized.connect(self._place_move_bar)
         self.move_bar.showRequested.connect(self._state.open_folder)
         self._place_move_bar()
 
@@ -343,7 +359,7 @@ class ContentArea(QFrame):
         if bar is None:
             return
         bar.adjustSize()
-        above = self.straighten_bar.height() + 8 if self.straighten_bar.isVisible() else 0  # never on top of it
+        above = sum(b.height() + 8 for b in (self.straighten_bar, self.preset_bar) if b.isVisible())  # never on top
         bar.move((self._stack.width() - bar.width()) // 2,
                  self._stack.height() - bar.height() - theme.FLOAT_BAR_GAP - above)
 
@@ -354,6 +370,7 @@ class ContentArea(QFrame):
         self.tag_bar = TagBar(actions, self._stack)
         self.tag_bar.resized.connect(self._place_tag_bar)
         self.straighten_bar.resized.connect(self._place_tag_bar)
+        self.preset_bar.resized.connect(self._place_tag_bar)
         move_bar = getattr(self, "move_bar", None)
         if move_bar is not None:
             move_bar.resized.connect(self._place_tag_bar)
@@ -365,7 +382,7 @@ class ContentArea(QFrame):
             return
         bar.adjustSize()
         above = 0  # never on top of the bars that float there too
-        for other in (self.straighten_bar, getattr(self, "move_bar", None)):
+        for other in (self.straighten_bar, self.preset_bar, getattr(self, "move_bar", None)):
             if other is not None and other.isVisible():
                 above += other.height() + 8
         bar.move((self._stack.width() - bar.width()) // 2,
@@ -410,6 +427,7 @@ class ContentArea(QFrame):
     def shutdown(self) -> None:
         """Cancel queued work and wait for running workers."""
         self.straighten.shutdown()
+        self.presets_batch.shutdown()
         self.catalog.shutdown()
         self.photo_view.shutdown()
         self.grid.shutdown()

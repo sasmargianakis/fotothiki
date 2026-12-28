@@ -111,8 +111,10 @@ def test_menu_item_is_first_and_runs_the_batch_on_the_selection(qapp, env, monke
     actions = menu.actions()
     assert actions[0].text() == "Auto straighten" and actions[0].objectName() == "straighten"
     assert actions[0].shortcut().isEmpty()
-    assert actions[1].isSeparator()
-    assert [a.objectName() for a in actions[2:]] == ["export", "share", "tags", "reveal", "", "rename", "cut", "move_new", "trash"]
+    assert actions[1].objectName() == "apply_preset"  # Apply preset… sits next to it
+    assert actions[2].objectName() == "panorama"  # three photos are selected
+    assert actions[3].isSeparator()
+    assert [a.objectName() for a in actions[4:]] == ["export", "share", "tags", "reveal", "", "rename", "cut", "move_new", "trash"]
     actions[0].trigger()
     batch = window.content.straighten
     wait_until(qapp, lambda: not batch.running and batch.summary.total == 3)
@@ -200,20 +202,25 @@ def test_progress_bar_and_buttons_while_running(qapp, env, monkeypatch):
     batch = window.content.straighten
     bar = window.content.straighten_bar
     import threading
+    started = threading.Event()
     gate = threading.Event()
 
-    def slow(path, flip=False, turns=0):
+    def slow(path, flip=False, turns=0, lens=None):
+        started.set()
         gate.wait(10)
         return found(1.0)
 
     monkeypatch.setattr(straighten, "measure_photo", slow)
-    batch.start(paths[:3])
-    qapp.processEvents()
-    assert bar.isVisible() and bar.message.text() == "Straightening 1 of 3…"
-    assert bar.cancel_button.isVisibleTo(bar) and bar.progress.isVisibleTo(bar)
-    assert not bar.undo_button.isVisibleTo(bar) and not bar.close_button.isVisibleTo(bar)
-    gate.set()
+    assert batch.start(paths[:3])
+    try:
+        wait_until(qapp, started.is_set)
+        assert bar.isVisible() and bar.message.text() == "Straightening 1 of 3…"
+        assert bar.cancel_button.isVisibleTo(bar) and bar.progress.isVisibleTo(bar)
+        assert not bar.undo_button.isVisibleTo(bar) and not bar.close_button.isVisibleTo(bar)
+    finally:
+        gate.set()
     wait_until(qapp, lambda: not batch.running)
+    assert len(batch.summary.changed) == 3
     assert not bar.cancel_button.isVisibleTo(bar) and bar.close_button.isVisibleTo(bar)
     bar.close_button.click()
     assert not bar.isVisible()

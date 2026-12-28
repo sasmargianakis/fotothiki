@@ -133,7 +133,7 @@ def test_sidecar_leaves_out_effects_at_zero(tmp_path):
     assert "grain" not in text and "texture" not in text
     save_edits(photo, EditSettings(contrast=10, grain=25))
     assert load_edits(photo) == EditSettings(contrast=10, grain=25)
-    old_style = {k: v for k, v in EditSettings(contrast=10).to_dict().items() if k not in EFFECT_FIELDS and k != "lens"}
+    old_style = {k: v for k, v in EditSettings(contrast=10).to_dict().items() if k not in EFFECT_FIELDS and k not in ("lens", "grade", "preset")}
     text = json.dumps(old_style, sort_keys=True, separators=(",", ":"))
     assert settings_token(EditSettings(contrast=10)) == hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
     assert settings_token(EditSettings(contrast=10)) != settings_token(EditSettings(contrast=10, grain=25))

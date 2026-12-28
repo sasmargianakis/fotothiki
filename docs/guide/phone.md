@@ -8,8 +8,8 @@ little free space can browse a large library by folder, tag or person. Editing s
 when you want to add tags or change Light and Crop.
 
 The phone can't delete, move or rename library photos. It adds photos to the library only with
-[Camera uploads](#camera-uploads), which send the phone's own camera photos one way, from the phone to the
-storage. Videos and other files don't appear in the photo grid.
+[Camera uploads](#camera-uploads). The [Phone tab](#phone-gallery) shows local files separately.
+**Delete from phone** removes local files only. Videos do not appear in the library photo grid.
 
 ## Before you start
 
@@ -51,7 +51,7 @@ address or login of that library. A different library is refused.
 
 | Connect to storage | Your albums |
 |---|---|
-| ![The SFTP fields of Connect to storage](../images/guide/phone-setup.jpg) | ![Your albums with the Folders, Tags and People tabs](../images/guide/phone-library.jpg) |
+| ![The SFTP fields of Connect to storage](../images/guide/phone-setup.jpg) | ![Your albums with the Folders, Tags, People and Phone tabs](../images/guide/phone-library.jpg) |
 
 ## Browse
 
@@ -148,14 +148,65 @@ finished are kept if something fails.
 |---|---|
 | ![Export: Instagram Portrait with a black border, WebP, from cached previews](../images/guide/phone-export.jpg) | ![The export sizes](../images/guide/phone-export-size.jpg) |
 
+## Phone gallery
+
+In **Your albums**, tap **Phone** to see local files by day. Photos stay visible even when uploads
+are off for their folder. Videos appear if **Include videos** is on. Tap a thumbnail for its folder,
+status and time, or to open or share the local file.
+
+- **All** includes files with a previous upload or duplicate record (≈). A record alone does not
+  prove the original is still there.
+- **Not uploaded** shows waiting (•), failed (!) and excluded (–) files. Tap a failure for details.
+- **Verified** shows saved matches (✓), including while offline. A past check can go out of date.
+- **Folders** controls manual scans and automatic uploads. Camera is enabled by default, including
+  its subfolders. Turn on Screenshots, Downloads or other folders individually.
+- **Upload missing** scans all enabled folders, regardless of the visible filter. Identical contents
+  count as duplicates even when names differ. Previously imported files stay skipped if you later
+  remove the library copy.
+
+| Phone | Photo details | Upload folders |
+|---|---|---|
+| ![Local photos by day with status counts, filters and upload controls](../images/guide/phone-guide-gallery.jpg) | ![Actions for one local file, including Open and Share](../images/guide/phone-guide-detail.jpg) | ![Camera enabled and Screenshots excluded from uploads](../images/guide/phone-guide-folders.jpg) |
+
+### Review space before removing local copies
+
+Choose **Free up space**, then 7, 30 or 90 days or a custom date. This checks all visible folders,
+including those with uploads off. Reading originals back over the network can use a lot of data.
+The check compares each local original with the stored file using SHA-256. It never uploads or deletes.
+
+Tap **Review checked photos**. Only files matched during this check count towards the estimated
+space. Interrupted, missing and different copies do not count. Check again if storage has changed.
+The screenshots below use sample photos and example check results.
+
+| Choose an age | Check originals | Review matches |
+|---|---|---|
+| ![Free up space offers three age ranges and a custom date](../images/guide/phone-guide-ages.jpg) | ![Confirmation shows the file count and estimated data use](../images/guide/phone-guide-check.jpg) | ![Two examples matched during this check](../images/guide/phone-guide-review.jpg) |
+
+### Delete from phone
+
+**Deletion can permanently remove files from all gallery apps on the phone.** An excluded file
+may be your only copy. Check your cloud photo service’s deletion settings before you continue.
+Your Fotothiki library copies stay intact.
+
+1. For one file, tap its thumbnail and choose **Delete from phone…**. For several, long-press the
+   first thumbnail, then tap others to select or deselect them.
+2. Check the count, then tap **Delete from phone** to continue or **Cancel** to clear the selection.
+3. Confirm only if you intend to remove those files. Android 11 and newer ask once per selection
+   of up to 2,000 files. Android 10 may ask for access to individual files. Stopping partway
+   through leaves earlier deletions in place.
+
+| Review the selection | Android 10 confirmation |
+|---|---|
+| ![Two checked thumbnails and the Delete from phone (2) button](../images/guide/phone-guide-selected.jpg) | ![Warning that the two selected files may be the only copies, with Cancel and Delete](../images/guide/phone-guide-confirm.jpg) |
+
 ## Camera uploads
 
 Camera uploads send photos taken with the phone into the library on the storage, one way. Your computers
 download them at their next sync. They work with editing on or off.
 
-Open **Storage**, then **Camera uploads**.
+Open **Storage**, then **Camera uploads**. Tap **Phone folders** to choose which folders to scan.
 
-- **Scan and upload** checks every photo in the phone's `DCIM/Camera` folder and its subfolders, of every
+- **Scan and upload** checks every photo in enabled phone folders, of every
   date, and uploads the ones that aren't in the library yet.
 - **Choose photos** opens Android's file picker, so you can pick the photos to upload yourself.
 - **Automatic scan** is **Off** until you turn it on. See [Automatic uploads](#automatic-uploads).
@@ -212,7 +263,7 @@ and one that loses Wi-Fi or charging on the way pauses before the next file.
 Press **Automatic scan · Off** and choose which photos it may upload:
 
 - **From now on**: photos taken from this moment on.
-- **All existing and new**: everything in `DCIM/Camera`.
+- **All existing and new**: everything in enabled folders.
 - **Choose start date…**: photos taken from that day on.
 
 Android then checks about every 15 minutes, or later when it saves battery, also after the phone restarts,
@@ -239,7 +290,7 @@ until you turn them on again.
 
 ### What it never does
 
-- It never deletes or changes anything in the phone's gallery. Deleting a photo from the gallery never
+- Uploading leaves the phone gallery unchanged. Deleting a photo from the gallery never
   deletes its upload.
 - It never replaces or deletes anything in the library.
 - A photo you delete from the library on a computer isn't uploaded again from this phone. The phone keeps
@@ -256,9 +307,29 @@ Before you free up space on the phone, check that the photos are in the library,
   subfolders.
 - **Download all thumbnails** in **Storage** keeps a thumbnail of every photo in the library.
 
-These downloads run on Wi-Fi only, unless you turn off **Wi-Fi only for bulk downloads** in **Storage**.
-Browsing and viewing work on any connection. You can stop a long download at any time. The finished part
-is kept; start it again to complete it.
+For a folder or **Download all thumbnails**, you can switch apps or turn the screen off. The download
+continues. The progress page shows the current photo, percentage complete and photos left. Press
+**Stop** on the page or in the Android notification to stop after the current photo. Stop the download
+if you want to keep browsing in Fotothiki. Completed copies stay on the phone.
+
+| Download progress | Android notification |
+|---|---|
+| ![All thumbnails with the photo count, percentage, photos left and Stop](../images/guide/phone-guide-bulk.jpg) | ![The Fotothiki notification shows the current photo and a Stop action](../images/guide/phone-guide-notification.jpg) |
+
+- **Waiting for Wi-Fi** means bulk downloads are set to use Wi-Fi only. Connect to Wi-Fi or turn off
+  **Wi-Fi only for bulk downloads** in **Storage** to allow mobile data. Browsing and viewing work
+  on either connection.
+- **Reconnecting** shows the time until the next attempt. If you see **Download paused**, follow
+  the message to check your connection, storage login or free space.
+- **Some previews are unavailable** means the app skipped missing, incomplete or unresolved copies.
+  Run [Storage sync](storage-sync.md#what-happens-after-the-last-file) on a computer that keeps the
+  originals and resolve any conflicts there.
+
+Press **Retry** after resolving a pause. If you pressed **Stop**, start the same download again.
+
+| Reconnecting | Waiting for Wi-Fi | Missing previews |
+|---|---|---|
+| ![The countdown shows when Fotothiki will try to reconnect](../images/guide/phone-guide-reconnect.jpg) | ![Save album offline waiting for Wi-Fi with Retry](../images/guide/phone-guide-wifi.jpg) | ![Three unavailable previews skipped and completed copies kept](../images/guide/phone-guide-partial.jpg) |
 
 Offline copies are kept apart from the cache, and the cache limit doesn't count them. **Manage offline
 copies** in **Storage** removes them again. Uninstalling the app removes them too. With offline copies,

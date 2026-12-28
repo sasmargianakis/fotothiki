@@ -107,3 +107,85 @@ def test_no_mobile_derivatives_created_by_phone_manager(qapp, world, monkeypatch
     w.start_empty(qapp, {PHOTO: jpeg()})
     w.sync(qapp)
     assert not any(key.startswith(layout.DISPLAYS) for key in w.storage.snapshot())
+    assert w.m._watchdog is None
+    desktop = {engine.CHECKING_THUMBS, engine.CHECKING_DISPLAYS, engine.CHECKING_PREVIEWS, engine.FINALIZING}
+    assert not any(run.phase in desktop for (run,) in w.seen.of("progressChanged"))
+
+
+def test_desktop_inventory_reused_after_restart_and_edit(tmp_path):
+    pc, store, h = prepared(tmp_path)
+    pc.sync()
+    pc.reopen()
+    pc.engine.publish_viewer = True
+    pc.sidecar(PHOTO, edits={"exposure": 1})
+    store.calls.clear()
+    assert pc.sync().displays_made == 1
+    assert not any(op == "list" and args[0] in (layout.THUMBS, layout.DISPLAYS) for op, args in store.calls)
+    assert layout.display_file(h) in store.snapshot()
+
+
+def test_manual_resume_reuses_only_completed_listings(tmp_path):
+    pc, store, h = prepared(tmp_path)
+    pc.engine.refresh_viewer = True
+
+    def interrupt(_number, operation, args):
+        if operation == "list" and args[0] == layout.DISPLAYS:
+            raise Offline("interrupted")
+
+    store.faults.on_call = interrupt
+    with pytest.raises(Offline):
+        pc.sync()
+    store.faults.on_call = None
+    store.calls.clear()
+    pc.sync()
+    listed = [args[0] for op, args in store.calls if op == "list"]
+    assert layout.THUMBS not in listed and layout.DISPLAYS in listed
+    assert store.delete(layout.display_file(h))
+    assert pc.sync().displays_made == 1  # a new manual repair checks again
+
+
+def test_parallel_inventory_finds_existing_copies_and_reports_stages(tmp_path):
+    pc, store, h = prepared(tmp_path)
+    pc.sync()
+    pc.engine.refresh_viewer = True
+    pc.engine.parallel_inventory = True
+    seen = []
+    pc.engine.on_progress = seen.append
+    store.calls.clear()
+    result = pc.sync()
+    assert result.displays_made == result.thumbs_made == 0
+    assert not any(op == "write" and args[0] == layout.display_file(h) for op, args in store.calls)
+    assert any(op == "list" and args[0] == f"{layout.DISPLAYS}/{h[:2]}" for op, args in store.calls)
+    phases = [p.phase for p in seen]
+    assert engine.READING in phases and engine.CHECKING_THUMBS in phases and engine.CHECKING_DISPLAYS in phases
+    assert seen[-1] == engine.Progress(engine.FINALIZING)
+
+
+def test_connected_while_sync_is_still_running(qapp, world):
+    from dataclasses import replace
+
+    w = world()
+    w.start_empty(qapp, {PHOTO: jpeg()})
+    w.m._storage = replace(w.m.storage(), connected=False)
+    connected = []
+    w.m.progressChanged.connect(lambda run: connected.append((run.phase, w.m.storage().connected)))
+    w.sync(qapp)
+    assert (engine.READING, True) in connected
+
+
+def test_interrupted_sftp_tree_resumes_only_complete_directories(tmp_path):
+    import io
+
+    pc, store, _ = prepared(tmp_path)
+    for n in range(50):
+        store.write(layout.thumb_file(f"{n:02x}" + "a" * 62), io.BytesIO(b"x"), 1)
+    pc.engine.publish_viewer = pc.engine.parallel_inventory = True
+    with pytest.raises(engine.Cancelled):
+        pc.engine.sync_once(lambda: bool(pc.state.get("inventory_partial")))
+    pc.reopen()
+    pc.engine.publish_viewer = pc.engine.parallel_inventory = pc.engine.refresh_viewer = True
+    store.calls.clear()
+    pc.sync()
+    paths = [args[0] for op, args in store.calls if op == "list" and args[0].startswith(layout.THUMBS + "/")]
+    assert len(paths) == 50 - 32
+    assert pc.state.get("inventory_partial") is None

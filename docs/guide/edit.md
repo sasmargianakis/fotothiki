@@ -24,7 +24,7 @@ you can change any slider afterwards.
 - **Whites** and **Blacks** set the brightest and darkest points.
 
 Drag a slider, or click it and use the arrow keys (Shift + arrow for bigger steps). Double-click a slider to
-put it back to 0. **Reset** at the top puts them all back.
+put it back to 0. **Reset** at the top puts them all back, and takes a [preset](presets.md)'s colours off.
 
 ![The sliders set by hand: highlights down, shadows up](../images/guide/edit-03-sliders.jpg)
 
@@ -39,7 +39,8 @@ The word *Before* shows in the corner.
 
 Press **Copy edit settings** at the bottom (Ctrl + C). Then select other photos in the grid, or open
 another photo, and press **Paste** (Ctrl + V). The Light and Effects sliders and the lens correction are
-pasted; each photo keeps its own crop and removed spots.
+pasted, and the look of a [preset](presets.md) if the photo has one; each photo keeps its own crop and
+removed spots.
 
 ![Copy edit settings pressed: Paste is now available](../images/guide/edit-05-copy.jpg)
 
@@ -78,4 +79,4 @@ The **Effects** button on the right rail (the sparkle) opens a second panel:
 
 ![Texture, Dehaze, Vignette and Glow applied](../images/guide/edit-10-effects.jpg)
 
-Next: [Crop and straighten](crop.md).
+Next: [Presets](presets.md).

@@ -8,7 +8,7 @@ import android.os.SystemClock
 import com.chaquo.python.Python
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal class ManualUpload(val options: CameraOptions, val picked: List<Uri>?) {
+internal class ManualUpload(val options: CameraOptions, val picked: List<Uri>?, val review: PhoneReview? = null) {
     val stopped = AtomicBoolean()
     /** Shown instead of the file count: before the first file, and while waiting for Wi-Fi or charging. */
     @Volatile var waiting: String? = "Checking camera photos…"
@@ -39,11 +39,11 @@ class CameraService : Service() {
         val status = when {
             stopping -> STOPPING
             run.waiting != null || view == null -> run.waiting.orEmpty()
-            else -> "Uploading ${view.index + 1} of ${view.total}" + (speed?.let { " · " + speedText(it) } ?: "")
+            else -> (if (run.review != null) "Checking " else "Uploading ") + "${view.index + 1} of ${view.total}" + (speed?.let { " · " + speedText(it) } ?: "")
         }
         return Notification.Builder(this, channel)
             .setSmallIcon(android.R.drawable.stat_sys_upload)
-            .setContentTitle("Camera uploads").setContentText(status)
+            .setContentTitle(if (run.review == null) "Camera uploads" else "Verify originals").setContentText(status)
             .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE))
             .setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false)
             .setProgress(view?.total ?: 0, view?.index ?: 0, view == null)
@@ -103,7 +103,7 @@ class CameraService : Service() {
                             }, 1000 - (time - lastUpdate))
                         }
                     }
-                    summary = app.uploadCamera(batch, run.options, run.picked, run.stopped::get, show = { view ->
+                    summary = app.uploadCamera(batch, run.options, run.picked, run.stopped::get, review = run.review, show = { view ->
                         run.view = view
                         run.waiting = null
                         view.speed?.let { speed = it }
@@ -116,7 +116,7 @@ class CameraService : Service() {
             } catch (_: Exception) {
                 // Never expose transport exceptions.
             } finally {
-                app.cameraPrefs.edit().putString("report", summary).apply()
+                if (run.review == null) app.cameraPrefs.edit().putString("report", summary).apply()
                 if (lock.isHeld) lock.release()
                 android.os.Handler(mainLooper).post {
                     run.report = summary

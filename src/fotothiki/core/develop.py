@@ -14,6 +14,8 @@ Order of operations
                          brightness gain steered by an edge-aware *local* luminance map, so
                          a dark cave lifts as a whole while the texture inside it keeps its
                          contrast and bright edges don't grow halos
+    7. Colour grade      only when a preset gave the photo one: curves, colour mixer, black and
+                         white, tints (core/grade.py); its white balance shift is a gain in step 1
 """
 
 from __future__ import annotations
@@ -24,7 +26,9 @@ from functools import lru_cache
 import numpy as np
 from PIL import Image
 
+from . import grade as grademod
 from .crop import CropSettings
+from .grade import Grade
 from .lens import LensSettings
 from .retouch import Spot, spots_from
 
@@ -71,6 +75,8 @@ class EditSettings:
     crop: CropSettings = CropSettings()  # geometry: crop, straighten, turns, flip (see core/crop.py)
     spots: tuple[Spot, ...] = ()         # things removed from the photo, in order (see core/retouch.py)
     lens: LensSettings = LensSettings()  # wide-angle distortion fix, on the decoded photo (see core/lens.py)
+    grade: Grade = Grade()               # colour: curves, colour mixer, black and white, tints (see core/grade.py)
+    preset: str = ""                     # the name of the preset the look came from, to show it (see core/lrpresets.py)
 
     def is_default(self) -> bool:
         return self == EditSettings()
@@ -100,10 +106,11 @@ class EditSettings:
         return replace(self, **{f: getattr(other, f) for f in EFFECT_FIELDS})
 
     def with_look(self, other: "EditSettings") -> "EditSettings":
-        """The Light and Effects sliders and the lens correction of ``other`` (what Copy / Paste edit settings
-        carries: the lens fix belongs to the camera, so it suits a whole batch of shots); the crop and the
-        spots stay, since they belong to this photo."""
-        return self.with_tone(other).with_effects(other).with_lens(other)
+        """The Light and Effects sliders, the lens correction and the colour grade of ``other`` (what Copy /
+        Paste edit settings carries: the lens fix belongs to the camera, so it suits a whole batch of shots);
+        the crop and the spots stay, since they belong to this photo."""
+        return replace(self.with_tone(other).with_effects(other).with_lens(other),
+                       grade=other.grade, preset=other.preset)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -138,7 +145,19 @@ class EditSettings:
             crop=CropSettings.from_dict(data.get("crop")),
             spots=spots_from(data.get("spots")),
             lens=LensSettings.from_dict(data.get("lens")),
+            grade=Grade.from_dict(data.get("grade")),
+            preset=preset_name(data.get("preset")),
         )
+
+
+PRESET_NAME_MAX = 120
+
+
+def preset_name(value: object) -> str:
+    """A preset's name as it is kept with a photo: one line of text, not too long; "" for anything else."""
+    if not isinstance(value, str):
+        return ""
+    return " ".join(value.split())[:PRESET_NAME_MAX]
 
 
 TONE_FIELDS = ("exposure", "contrast", "highlights", "shadows", "whites", "blacks")
@@ -290,7 +309,14 @@ def render(
     (and only read) when Shadows or Highlights are non-zero.
     """
     lut = _display_lut(settings.exposure, settings.contrast, settings.whites, settings.blacks, scene_referred)
-    rgb = lut[linear]
+    graded = not settings.grade.is_default()
+    gains = grademod.wb_gains(settings.grade) if graded else None
+    if gains is None:
+        rgb = lut[linear]
+    else:  # the white balance shift: a gain per channel on the linear data, folded into the table
+        codes = np.arange(_CODES, dtype=np.float64)
+        rgb = np.stack([lut[np.minimum(codes * g + 0.5, _CODES - 1).astype(np.intp)][linear[..., c]]
+                        for c, g in enumerate(gains)], axis=-1)
     if settings.shadows or settings.highlights:
         if local is None:
             raise ValueError("Shadows/Highlights need the local luminance map")
@@ -302,6 +328,8 @@ def render(
         np.clip(y2, 0.0, 1.0, out=y2)
         ratio = (y2 + _RATIO_EPS) / (y + _RATIO_EPS)
         rgb = (rgb + _RATIO_EPS) * ratio[..., None] - _RATIO_EPS
+    if graded:
+        rgb = grademod.apply(rgb, settings.grade)
     out = np.clip(rgb, 0.0, 1.0)
     out *= 255.0
     out += 0.5

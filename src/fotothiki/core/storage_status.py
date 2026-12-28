@@ -17,6 +17,11 @@ MINE, THEIRS, YES, NO = "mine", "theirs", "yes", "no"
 # what a sync is doing, for the progress the owner sees
 LOOKING, READING, COMPARING, MOVING = "looking", "reading", "comparing", "moving"
 PREVIEWING = "previewing"  # making and bringing the previews (#23), after the library itself is in sync
+# Desktop stages with no known transfer total.
+CHECKING_PREVIEWS = "checking_previews"
+CHECKING_THUMBS = "checking_thumbs"
+CHECKING_DISPLAYS = "checking_displays"
+FINALIZING = "finalizing"
 UP, DOWN = "up", "down"
 
 # what the folder on the storage holds before this device joins

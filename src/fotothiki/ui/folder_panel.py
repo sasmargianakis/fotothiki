@@ -293,6 +293,7 @@ class FolderPanel(QFrame):
     newFolderRequested = Signal(object)  # "New folder…" on a folder: the Path it goes into
     renameFolderRequested = Signal(object)  # "Rename…" on a folder (not a mapped root): its Path
     cutFolderRequested = Signal(object)  # "Cut folder" on a folder (not a mapped root): its Path
+    applyPresetRequested = Signal(object)  # "Apply preset to folder…" on a folder: its Path
     photosDropped = Signal(list, object)  # photos dragged from the grid onto a folder: [Path], the folder
 
     _TREE, _BROWSE_EMPTY, _FAVORITES, _FAVORITES_EMPTY, _PEOPLE = range(5)
@@ -569,6 +570,9 @@ class FolderPanel(QFrame):
         self._add_favorite_action(menu, path)
         menu.addSeparator()
         self._add_folder_actions(menu, path, is_root)
+        preset = menu.addAction("Apply preset to folder…")
+        preset.setObjectName("apply_preset")
+        preset.triggered.connect(lambda _c=False: self.applyPresetRequested.emit(path))
         if is_root:
             self._add_duplicates_action(menu, path)
             menu.addAction("Remove folder from app", lambda: self._state.remove_root(path))

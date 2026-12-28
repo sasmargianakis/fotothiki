@@ -7,6 +7,14 @@
     # the Effects panel: --effects needs --single; effect values go into --edits
     .venv/bin/python scripts/screenshot.py fx.png --folder DIR --single DSC03077.ARW --effects \\
         --edits '{"texture": 30, "dehaze": 25, "vignette": -35, "grain": 20, "glow": 15, "denoise": 20}'
+    # the Presets panel (the library comes from $FOTOTHIKI_CONFIG_DIR/develop-presets): --presets needs --single;
+    # --preset NAME clicks that preset, --preset-search TEXT types in the search field, --preset-group NAME opens a
+    # group, --preset-hover NAME rests the pointer on a preset (the photo shows it, nothing is saved)
+    .venv/bin/python scripts/screenshot.py presets.png --folder DIR --single A.jpg --presets --preset-group "Uplift"
+    # presets dialogs over the shaded window: apply (for --select photos), folder (this --folder), result
+    # (a made-up import report), progress, export, delete; bar = the grid with the bar after applying the
+    # first preset to the --select photos
+    .venv/bin/python scripts/screenshot.py apply.png --folder DIR --select A.jpg --select B.jpg --preset-shot apply
     # the crop tool: --crop needs --single; crop values go into --edits
     .venv/bin/python scripts/screenshot.py crop.png --folder DIR --single DSC03077.ARW --crop \\
         --edits '{"crop": {"aspect": "ig-portrait", "w": 1, "h": 0.8333}}'
@@ -586,6 +594,97 @@ def _grab_name_dialog(app, window, root: Path, spec: str):
     dialog.close()
     shade.deleteLater()
     return image
+
+
+def _grab_dialog(app, window, dialog):
+    """``dialog`` (not modal here) over the shaded window, centred, painted into a grab of the window."""
+    from fotothiki.ui.help_dialog import Shade
+
+    shade = Shade(window)
+    shade.show()
+    shade.raise_()
+    dialog.adjustSize()
+    centre = window.rect().center()
+    dialog.move(window.mapToGlobal(centre).x() - dialog.width() // 2,
+                window.mapToGlobal(centre).y() - dialog.height() // 2)
+    dialog.show()
+    _spin(app, lambda: False, 1.5)  # the Before / After pictures are drawn on a worker thread
+    image = window.grab().toImage()
+    painter = QPainter(image)
+    painter.drawPixmap(centre.x() - dialog.width() // 2, centre.y() - dialog.height() // 2, dialog.grab())
+    painter.end()
+    dialog.close()
+    shade.deleteLater()
+    return image
+
+
+def _grab_preset_shot(app, window, state, shot: str, args):
+    """One of the presets dialogs, or the grid with the bar after applying a preset. The made-up pieces are the
+    import report and a pick of the first kept preset; the library and the photos are the real ones given."""
+    from collections import Counter
+
+    from fotothiki.core import library as photolib
+    from fotothiki.core import lrpresets
+    from fotothiki.core.lrpresets import Entry, ImportReport
+    from fotothiki.ui import presets_dialogs as pd
+
+    library = window.preset_library
+    entries = library.entries
+    if not entries and shot in ("apply", "folder", "export", "delete", "bar"):
+        print("the presets library is empty (FOTOTHIKI_CONFIG_DIR/develop-presets)", file=sys.stderr)
+        return None
+    if shot in ("apply", "folder"):
+        session = window.session
+        if shot == "apply":
+            photos = list(state.selection)
+            if not photos:
+                print("select photos first (--select)", file=sys.stderr)
+                return None
+            title, counts, sample = f"Apply a preset to {pd.photos_word(len(photos))}", (len(photos), None), photos[0]
+        else:
+            here = photolib.scan_photos(state.folder)
+            below = photolib.scan_photos(state.folder, recursive=True)
+            title = f"Apply a preset to the {len(here)} photos in “{state.folder.name}”"
+            counts, sample = (len(here), len(below)), (here or below)[0].path
+        dialog = pd.ApplyPresetDialog(title, entries, sample, session.settings_of(sample), counts, window)
+        if args.preset_search:
+            dialog.list.search.setText(args.preset_search)
+        for group in args.preset_group:
+            dialog.list.expand_group(group)
+        chosen = next((e for e in dialog.list.model.find_named(args.preset)), None) if args.preset else None
+        if chosen is not None:
+            dialog.list.reveal(chosen)
+            dialog._on_clicked(chosen)
+        return _grab_dialog(app, window, dialog)
+    if shot == "result":
+        report = ImportReport(added=[Entry(f"Group {i % 9 + 1}", f"P{i}", Path(f"/x/{i}")) for i in range(7332)],
+                              already=20, skipped=Counter({"brush": 42, "print": 19, "unreadable": 1}),
+                              errors=["Pack.rar needs an unpacker (unar, 7-Zip or unrar) on this computer."])
+        return _grab_dialog(app, window, pd.make_result_dialog(report, window))
+    if shot == "progress":
+        dialog = pd.ImportProgressDialog(window)
+        dialog.set_count(3120)
+        return _grab_dialog(app, window, dialog)
+    if shot == "export":
+        group = entries[0].group
+        choices = [("preset", "The selected preset"),
+                   ("group", f"This group ({len(library.groups()[group])})"),
+                   ("all", f"All presets ({pd.count_text(len(entries))})")]
+        return _grab_dialog(app, window, pd.ExportPresetsDialog(choices, "group", window))
+    if shot == "delete":
+        group = entries[0].group
+        return _grab_dialog(app, window, pd.make_delete_dialog(len(library.groups()[group]), group, window))
+    if shot == "bar":
+        entry = next((e for e in entries if e.name == args.preset), entries[0])
+        batch = window.content.presets_batch
+        if not batch.start(lrpresets.load(entry), list(state.selection)):
+            print("select photos first (--select)", file=sys.stderr)
+            return None
+        _spin(app, lambda: not batch.running, 60)
+        _spin(app, lambda: False, 0.3)
+        return window.grab().toImage()
+    print(f"unknown --preset-shot {shot}", file=sys.stderr)
+    return None
 
 
 def _grab_straighten_bar(app, window, mode):
@@ -1232,6 +1331,13 @@ def main() -> int:
     parser.add_argument("--remove", action="store_true", help="open the Remove tool (needs --single)")
     parser.add_argument("--effects", action="store_true",
                         help="show the Effects panel instead of the Edit panel (needs --single; effect values go into --edits)")
+    parser.add_argument("--presets", action="store_true", help="show the Presets panel (needs --single)")
+    parser.add_argument("--preset", metavar="NAME", help="click the preset NAME in the panel (with --presets), or pick it in a dialog")
+    parser.add_argument("--preset-search", metavar="TEXT", default="", help="type TEXT in the presets search field")
+    parser.add_argument("--preset-group", action="append", default=[], metavar="NAME", help="open this group of presets (repeatable)")
+    parser.add_argument("--preset-hover", metavar="NAME", help="rest the pointer on the preset NAME: the photo shows it")
+    parser.add_argument("--preset-shot", choices=("apply", "folder", "result", "progress", "export", "delete", "bar"),
+                        help="grab a presets dialog over the window, or the grid with the bar after applying --preset")
     parser.add_argument("--spot", action="append", default=[], metavar="TOOL:X,Y[;X,Y...]",
                         help="paint a spot: remove|heal|clone and points as fractions of the photo (repeatable)")
     parser.add_argument("--spot-size", type=int, default=30, metavar="N", help="brush size of the --spot strokes")
@@ -1331,6 +1437,8 @@ def main() -> int:
         parser.error("--crop-auto needs --single and --crop")
     if args.effects and not args.single:
         parser.error("--effects needs --single")
+    if args.presets and not args.single:
+        parser.error("--presets needs --single")
     if args.remove and not args.single:
         parser.error("--remove needs --single")
     if args.remove and args.crop:
@@ -1507,7 +1615,7 @@ def main() -> int:
             state.open_photo(photos[0])
             if args.edits:
                 session.set_settings(EditSettings.from_dict(json.loads(args.edits)))
-            state.set_side_panel("effects" if args.effects else "edit")
+            state.set_side_panel("presets" if args.presets else "effects" if args.effects else "edit")
             state.set_edit_panel_open(True)
             if args.zoom in ("fit", "fill", "100"):
                 state.set_zoom_mode(args.zoom)
@@ -1519,6 +1627,28 @@ def main() -> int:
                 app.processEvents()
                 window.edit_panel.scroll_to_bottom()
                 app.processEvents()
+            if args.presets:
+                panel = window.presets_panel
+                if args.preset_search:
+                    panel.list.search.setText(args.preset_search)
+                for group in args.preset_group:
+                    panel.list.expand_group(group)
+                if args.preset:
+                    chosen = panel.list.model.find_named(args.preset)
+                    if not chosen:
+                        print(f"no preset called {args.preset}", file=sys.stderr)
+                        return 1
+                    panel.apply_entry(chosen[0])
+                    _wait_until_single_ready(app, window)
+                if args.preset_hover:
+                    chosen = panel.list.model.find_named(args.preset_hover)
+                    if not chosen:
+                        print(f"no preset called {args.preset_hover}", file=sys.stderr)
+                        return 1
+                    panel.list.reveal(chosen[0])
+                    panel._on_hovered(chosen[0])
+                    _wait_until_single_ready(app, window)
+                _spin(app, lambda: False, 0.3)
             if args.crop:
                 state.set_crop_mode(True)
                 _wait_until_single_ready(app, window)
@@ -1609,6 +1739,10 @@ def main() -> int:
                 return 1
         elif args.name_dialog:
             image = _grab_name_dialog(app, window, args.folder.resolve(), args.name_dialog)
+            if image is None:
+                return 1
+        elif args.preset_shot:
+            image = _grab_preset_shot(app, window, state, args.preset_shot, args)
             if image is None:
                 return 1
         elif args.straighten_menu:

@@ -1,6 +1,7 @@
 import atexit
 import os
 import shutil
+import signal
 import tempfile
 
 # Before any fotothiki import: some test modules resolve cache/config paths while they are collected, before
@@ -28,6 +29,21 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 from fotothiki import theme  # noqa: E402
 from fotothiki.drives import VolumeMonitor  # noqa: E402
 from fotothiki.state import AppState  # noqa: E402
+
+
+@pytest.fixture
+def interruptible_children():
+    """Background shells can pass SIG_IGN to pytest and every child it starts.
+    A caught signal resets to its default on exec, so the test commands can handle SIGINT.
+    """
+    if os.name == "posix" and signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
+        previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+        try:
+            yield
+        finally:
+            signal.signal(signal.SIGINT, previous)
+    else:
+        yield
 
 
 @pytest.fixture(scope="session")

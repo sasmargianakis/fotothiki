@@ -73,4 +73,4 @@ left as they were, and the bar offers to select them. **Undo** puts every photo 
 
 ![The bar after straightening three photos, with Undo](../images/guide/crop-09-many-done.jpg)
 
-Next: [Remove spots](remove.md).
+Next: [Panorama](panorama.md).

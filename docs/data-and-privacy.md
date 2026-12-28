@@ -23,7 +23,8 @@ Setting up an SSH server or computer also uses `ssh-keyscan` and `sftp` (on Wind
 | What | Where | Notes |
 |---|---|---|
 | Original photos | Your folders | Never modified. See the exceptions below. |
-| Edits, crop, Remove spots, tags, face names | `<photo folder>/.fotothiki/<file name>.json` | One small JSON file per photo, in a hidden folder next to it. Deleting the `.fotothiki` folder removes the edits, tags and face names of those photos. |
+| Edits, including the applied preset look, crop, Remove spots, tags and face names | `<photo folder>/.fotothiki/<file name>.json` | One small JSON file per photo, in a hidden folder next to it. Deleting the `.fotothiki` folder removes the edits, tags and face names of those photos. |
+| Panoramas | A new `-Pano.jpg` beside the first photo | Merged locally. The source photos stay unless you choose **Move to Trash**. Photos left out of the merge stay in place. |
 | Sync holding folder | `<library root>/.fotothiki-held/` | Only where you used Sync or Storage sync. Also on a sync drive. |
 | Exports | `<photo folder>/export/<size>/`, or the folder you choose | |
 | Face names | In the same sidecar file, under `"faces"` | They move and sync with the photo. |
@@ -65,12 +66,13 @@ It holds:
 | `galleries.json` | The gallery server address and your default expiry and size |
 | `shared_galleries.json` | The galleries you made: title, link, which photo became which uploaded name |
 | `export_presets.json` | Your export size presets |
+| `develop-presets/` | The Lightroom presets you imported, as the files they were, one folder per group. The preset library stays on this computer. The applied look travels with the photo’s edits. |
 | `import_ledger.json` | What was imported from cards before, so the same card can be imported again safely |
 | `ssh/` | The app's own SSH key (`id_ed25519`, without passphrase), its public key and `known_hosts` (see below) |
 | `secrets.json` | Only on Linux or macOS, if no system keyring is used (see [Credentials](#credentials)) |
 | `secrets.dpapi` (Windows) | Saved passwords and keys, protected for your Windows account |
 | `storage.json` | Storage sync: the kind of storage and its address, bucket or folder and user name, the library folder, this computer's name, the folders not kept here, your limits and the last result. No password or key. |
-| `storage-sync/state.sqlite` | Storage sync's memory: the paths, sizes, dates and fingerprints of the library's files, the contents of the settings files (edits, face names, tags) and open questions (a `.lock` file sits beside it) |
+| `storage-sync/state.sqlite` | Storage sync's memory: the paths, sizes, dates and fingerprints of the library's files, the contents of the settings files (edits, face names, tags) open questions, names of remote viewing copies and progress on interrupted inventory checks (a `.lock` file sits beside it) |
 | `storage-sync/previews/` | Only on a computer that shows photos from previews: their previews, thumbnails and an index of them |
 | `web-requests.sqlite` | Only if you shared through your web server: a digest and a random number for a request the server has not yet accepted |
 | `fotothiki.conf` (Linux), `settings.ini` (Windows) | Window settings, mapped folders, favourites |
@@ -95,7 +97,7 @@ Everything here can be recreated, so it is safe to delete, with the exceptions n
 | `models/` | The face models, if you ran `--fetch-models`. Deleting them means running it again. |
 | `restic/` | restic's own cache |
 | `other-scan/` | A copy of the other computer's face index, while you take it over |
-| `fetched/` | Originals that Storage sync brought from the storage to show or export a photo not kept here. The app keeps the most recently used 4 GB and removes older ones. |
+| `fetched/` | Originals that Storage sync brought from the storage to show or export a photo not kept here. The app removes the least recently used copies first to stay within 4 GB. Files in use can temporarily take it over that limit. The originals on storage are unaffected. |
 
 **The face index (`faces.sqlite`).** For each photo the app has looked at, it stores the photo's path,
 size and date, and for each face it found: the frame around the face, a detection score, the name you gave
@@ -310,34 +312,40 @@ thumbnails, viewing copies, RAW editing previews and, when you edit a JPEG, expo
 
 - With editing on, when you press **Done** or retry: the photo's settings file with your tags or edits,
   its new thumbnail and viewing copy, and a record of the change. It never changes an original.
-- With **Camera uploads**, only when you press **Scan and upload** or choose photos, or when an automatic
-  scan you turned on runs: each new original from the phone's camera, unchanged, with all its metadata
+- With **Camera uploads**, when you press **Scan and upload** or **Upload missing**, choose photos,
+  or enable automatic scans, Fotothiki sends each new original unchanged, with all its metadata
   (including the GPS location, if the camera app recorded one), its thumbnail and viewing copy (and, for
   a RAW file, its editing preview), its day folder and a record of the change. Each original is then read
   back from the storage and compared with the phone's file (SHA-256), which downloads it once more.
 
 It only adds files. It never replaces or deletes anything on the storage.
 
-**What it reads on the phone:** for camera uploads only, the photos (and, if you include them, the videos)
-in `DCIM/Camera` through Android's media store, or the files you choose in Android's file picker. It copies
-one original at a time to its private cache to send it, and deletes that copy afterwards. It never
-deletes, moves or changes a camera file, and deleting a camera photo never deletes its upload.
+**What it reads on the phone.** The [Phone tab](guide/phone.md#phone-gallery) lists photos and,
+if enabled, videos that Android makes available through its media store. The gallery can show files
+from folders excluded from uploads. Camera is the only upload folder enabled by default. You can
+enable other folders or pick files individually. Uploads use a temporary private copy of each file.
+
+**Free up space** reads stored originals to compare them with local files by SHA-256. It includes
+visible folders with uploads off. The check itself never uploads or deletes files. Saved matches
+can go out of date. **Delete from phone** asks for confirmation and can permanently remove selected
+files from the phone, even if they have no verified copy. It leaves Fotothiki library copies intact.
 
 **Android permissions:** network access (`INTERNET`, and `ACCESS_NETWORK_STATE` for the Wi-Fi only
-settings). For camera uploads, asked the first time you use them: access to photos and videos
+settings). For the Phone tab and camera uploads, the app requests access to photos and videos
 (`READ_MEDIA_IMAGES` and `READ_MEDIA_VIDEO`, or `READ_EXTERNAL_STORAGE` before Android 13) and to their
 location data (`ACCESS_MEDIA_LOCATION`, so that Android hands over the original file unchanged). And
 `RECEIVE_BOOT_COMPLETED`, so that automatic uploads you turned on continue after the phone restarts.
-An upload you start yourself runs as a foreground service that keeps the phone awake
-(`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `WAKE_LOCK`) and shows a notification
-(`POST_NOTIFICATIONS`, asked on Android 13 or newer).
+Manual camera uploads, folder downloads and **Download all thumbnails** use foreground services
+and a wake lock so transfers can continue with the screen off
+(`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `WAKE_LOCK`). With notifications enabled
+(`POST_NOTIFICATIONS` on Android 13 or newer), the download notification shows progress and can
+include the folder name. Your Android notification settings control what appears on the lock screen.
 `MANAGE_EXTERNAL_STORAGE` and `WRITE_EXTERNAL_STORAGE` belong to the 2.1.0 phone library, which the app no
 longer opens; it doesn't ask for them.
 
 **What it keeps on the phone**, in the app's private storage: the catalogue, the login (encrypted with a key
 in the Android Keystore), offline copies, tags or edits not yet sent, the camera upload settings and the
-record of what it has uploaded (Android's identifiers of the camera files and the SHA-256 of each upload),
-which stops a photo from being sent twice. The cache is in Android's cache folder, which Android may clear
+upload and verification records (file identifiers, upload hashes and saved check results). The cache is in Android's cache folder, which Android may clear
 when space is short. Android's own app backup is turned off for Fotothiki, so none of this goes into a phone
 backup. Uninstalling the app removes all of it.
 

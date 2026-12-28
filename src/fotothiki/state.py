@@ -34,8 +34,8 @@ _KEY_SORT_KEY = "view/sort_key"
 _KEY_SORT_DESC = "view/sort_descending"
 _KEY_THUMB_SIZE = "view/thumbnail_size"
 _KEY_EDIT_PANEL = "view/edit_panel_open"
-_KEY_SIDE_PANEL = "view/side_panel"  # which panel the right side shows: "edit" or "effects"
-SIDE_PANELS = ("edit", "effects")
+_KEY_SIDE_PANEL = "view/side_panel"  # which panel the right side shows: "edit", "effects" or "presets"
+SIDE_PANELS = ("edit", "effects", "presets")
 _KEY_PEOPLE_SCAN = "people/scan"  # "" (never started), "on" or "paused"
 _KEY_PERSON_SCOPE = "people/scope"
 _KEY_TAG_LISTS = "tags/"  # + "recent" or "last": a JSON list of tag names
@@ -1019,12 +1019,12 @@ class AppState(QObject):
 
     @property
     def edit_panel_open(self) -> bool:
-        """Whether the right side shows a panel (Edit or Effects, see :attr:`side_panel`)."""
+        """Whether the right side shows a panel (Edit, Effects or Presets, see :attr:`side_panel`)."""
         return self._edit_panel_open
 
     @property
     def side_panel(self) -> str:
-        """The panel shown while :attr:`edit_panel_open`: "edit" or "effects"."""
+        """The panel shown while :attr:`edit_panel_open`: "edit", "effects" or "presets"."""
         return self._side_panel
 
     @property
