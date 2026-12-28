@@ -7,3 +7,4 @@
 !src/fotothiki/data/**
 !mobile/app/android/app/src/main/python/phone_*.py
 **/__pycache__
+!web-app/pillow-imagemath.patch

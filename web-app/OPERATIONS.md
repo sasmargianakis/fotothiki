@@ -11,6 +11,18 @@ hosting panel or orchestrator, never the image or Compose text. No public contai
 the loopback upstream, Cloudflare Access with an owner allowlist and HTTPS. Disable edge
 caching. Expose no alternative origin. Keep the existing public gallery route independent.
 
+## Pillow security backport
+
+Use the web image for deployment. Installing the lock file alone gives the original Pillow
+13.0.0 wheel. The image rebuilds only its ImageMath extension with
+[Pillow's fix](https://github.com/python-pillow/Pillow/commit/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08)
+for [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9).
+The Docker build checks the source archive hash and tests both corrected operations.
+
+When a fixed Pillow wheel ships, update the web lock and hash, remove the temporary build
+stage, patch and version guard, and keep the arithmetic checks. Rebuild and run the web checks
+below. No desktop or Android build uses this patch.
+
 ## Restore drill
 
 Stop the owner app to quiesce SQLite. Back up the entire owner mount except cache and
