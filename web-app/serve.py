@@ -13,7 +13,7 @@ signal.signal(signal.SIGTERM, stop)
 children = []
 try:
     children.append(subprocess.Popen([sys.executable, "jobs.py"]))
-    children.append(subprocess.Popen(["gunicorn", "-b", "0.0.0.0:8080", "-w", "1",
+    children.append(subprocess.Popen(["gunicorn", "--no-control-socket", "-b", "0.0.0.0:8080", "-w", "1",
                                       "--timeout", "180", "server:app"]))
     started = time.monotonic()
     delay = 1

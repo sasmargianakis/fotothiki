@@ -502,6 +502,7 @@ def test_only_when_i_press_sync(qapp, world):
     w.start_empty(qapp, {"a.jpg": b"a"})
     w.m.set_automatic(False)
     assert not w.m.status().automatic and not sc.StorageConfig.load().automatic
+    before = w.seen.count("syncFinished")  # the 40 ms timer may have synced again before the switch went off
     put(w.lib, "b.jpg", b"b")
     w.m.note_change()
     wait_until(qapp, lambda: w.m.status().waiting == 1)
@@ -510,7 +511,7 @@ def test_only_when_i_press_sync(qapp, world):
     while time.monotonic() < deadline:
         qapp.processEvents()
         time.sleep(0.01)
-    assert w.seen.count("syncFinished") == 1 and "b.jpg" not in library_on(w.storage)
+    assert w.seen.count("syncFinished") == before and "b.jpg" not in library_on(w.storage)
     assert w.sync(qapp).ok and "b.jpg" in library_on(w.storage)
 
 

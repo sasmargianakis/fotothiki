@@ -21,7 +21,8 @@ The Docker build checks the source archive hash and tests both corrected operati
 
 When a fixed Pillow wheel ships, update the web lock and hash, remove the temporary build
 stage, patch and version guard, and keep the arithmetic checks. Rebuild and run the web checks
-below. No desktop or Android build uses this patch.
+below. The Android build applies the same patch to its own Pillow (`mobile/app/build_pillow.py`);
+update both together. The desktop apps use the original wheel and never call ImageMath.
 
 ## Restore drill
 
@@ -152,3 +153,12 @@ Three interrupted publication attempts at the same photo lead to a failed job.
 Manual retry restarts the budget. A changed crop requires confirmation to reuse the
 accepted edits. Discard removes local work only. Resolve any discrepancy between a
 remote sidecar and sync history before discarding an interrupted write.
+
+### Rebuilding after desktop 2.5.0
+
+Keep release-2.5.0 (5c738de) for desktop provenance. Its web recipe predates
+the ImageMath backport. Build from the reviewed web tree containing the
+pillow-fix stage, its patch and both arithmetic assertions. Run the pin
+checks, container smoke test and health probe as uid 10001. Gunicorn's
+unused control socket is disabled because the container has no writable home.
+Record the reviewed commit and registry digest separately before deployment.

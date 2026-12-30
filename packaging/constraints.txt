@@ -15,8 +15,8 @@ rawpy==0.28.0
 
 # face models runtime
 onnxruntime==1.32.0
-flatbuffers==25.12.19
-protobuf==7.36.2
+flatbuffers==26.12.11
+protobuf==7.37.1
 packaging==26.4
 
 # panoramas
@@ -33,7 +33,7 @@ pycparser==3.12
 
 # bundling
 pyinstaller==6.22.3
-pyinstaller-hooks-contrib==2026.10
+pyinstaller-hooks-contrib==2026.11
 altgraph==0.17.5
 macholib==1.16.4
 setuptools==84.2.1

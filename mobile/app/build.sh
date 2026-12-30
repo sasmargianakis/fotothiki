@@ -26,6 +26,13 @@ if ! ls "$HERE"/wheels/dist/rawpy-*-android_24_arm64_v8a.whl "$HERE"/wheels/dist
   cp "$HERE"/../testbuild/wheels/{build_rawpy.sh,make_wheel.py} "$HERE/wheels/"
   "$HERE/wheels/build_rawpy.sh"
 fi
+for abi in arm64_v8a x86_64; do
+  wheel="$HERE/wheels/dist/pillow-13.0.0+fotothiki.1-cp313-cp313-android_24_$abi.whl"
+  if [[ ! -s "$wheel" || "$HERE/build_pillow.py" -nt "$wheel" || "$HERE/../../web-app/pillow-imagemath.patch" -nt "$wheel" ]]; then
+    python3.13 "$HERE/build_pillow.py"
+    break
+  fi
+done
 # A release build is signed with the key named in this file (outside the repository), when it is there.
 RELEASE_ENV="${FOTOTHIKI_RELEASE_ENV:-$HOME/.android/fotothiki-release.env}"
 if [ -r "$RELEASE_ENV" ]; then

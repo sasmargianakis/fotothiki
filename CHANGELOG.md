@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.5.1 (2026-12-30)
+
+A maintenance release: newer libraries, no new features. Settings, libraries and edits stay as they are.
+
+- **Android:** NumPy 2.6.0 (was 1.26.2, no longer supported) and Pillow 13.0.0 (was 11.0.0), built for the app with
+  the upstream fix for [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9).
+- **Web app:** Gunicorn 27.0.1 and a newer Python base image. The Pillow fix above was already in it.
+- **Gallery server:** Starlette 1.11.2, Uvicorn 0.58.0 and idna 3.22.
+- **Linux, macOS and Windows:** the same app as 2.5.0, built with newer build tools, so that every device
+  can run the same version.
+
 ## 2.5.0 (2026-12-28)
 
 ### Desktop

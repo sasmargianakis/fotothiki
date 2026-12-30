@@ -11,12 +11,14 @@ docker run --rm -i -e HOST_UID="$(id -u)" -v "$REPO":/src:ro -v "$REPO/dist/linu
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
+# The image on this computer may be old, and its libraries (OpenSSL, Kerberos) go into the bundle.
+apt-get upgrade -y -qq >/dev/null
 apt-get install -y -qq --no-install-recommends software-properties-common gpg-agent ca-certificates >/dev/null
 add-apt-repository -y ppa:deadsnakes/ppa >/dev/null
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends python3.13 python3.13-venv libpython3.13 binutils file curl libegl1 libgl1 libglib2.0-0 libxkbcommon0 libdbus-1-3 libfontconfig1 libxcb-cursor0 >/dev/null
 mkdir -p /pybin && ln -s /usr/bin/python3.13 /pybin/python3 && export PATH=/pybin:$PATH
-python3 --version; ldd --version | head -1
+python3 --version; ldd --version | sed -n 1p  # not head: it closes the pipe early, and pipefail then ends the build
 mkdir /work && cd /src && tar cf - --exclude=./.git --exclude=./.venv --exclude=./build --exclude=./dist --exclude=./mobile . | tar xf - -C /work && cd /work
 bash packaging/linux/build_appimage.sh > /out/build.log 2>&1 || { tail -30 /out/build.log; exit 1; }
 cp dist/Fotothiki-*.AppImage dist/SHA256SUMS /out/

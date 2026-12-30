@@ -40,7 +40,7 @@ Items marked "not verified" were not checked against the actual 2.0.0 artifact.
 
 | Component | Version | Licence (SPDX) | Copyright line | Licence text in `licenses/` | Upstream |
 |---|---|---|---|---|---|
-| Fotothiki (this project) | 2.5.0 | GPL-3.0-or-later | Copyright (C) 2026 Stylianos Asmargianakis, Guru-host | `LICENSE` (top level) | this repository |
+| Fotothiki (this project) | 2.5.1 | GPL-3.0-or-later | Copyright (C) 2026 Stylianos Asmargianakis, Guru-host | `LICENSE` (top level) | this repository |
 | PySide6-Essentials (Qt for Python) and shiboken6 | 6.12.1 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only (also offered commercially) | Copyright (C) The Qt Company Ltd. | `LGPL-3.0.txt`, `../LICENSE` (GPL-3.0) | https://code.qt.io/cgit/pyside/pyside-setup.git (tag v6.12.1) |
 | Qt (the shared libraries inside PySide6: Core, DBus, Gui, Network, OpenGL, OpenGLWidgets, Svg, Widgets, plus plugins) | 6.12.1 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only (also offered commercially) | Copyright (C) The Qt Company Ltd. and others | `LGPL-3.0.txt`, `../LICENSE` | https://download.qt.io/official_releases/qt/6.12/6.12.1/ |
 | numpy (with OpenBLAS, LAPACK, pocketfft, Highway, x86-simd-sort, SVML, libdivide and others) | 2.5.5 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | Copyright (c) 2005-2025, NumPy Developers; others in the files | `numpy/` (all of the wheel's licence files, same layout) | https://numpy.org |
@@ -56,7 +56,7 @@ Items marked "not verified" were not checked against the actual 2.0.0 artifact.
 | PyInstaller bootloader and runtime hooks | 6.22.3 | GPL-2.0-or-later WITH Bootloader-exception; run-time hooks Apache-2.0 | Copyright (c) 2010-2023 PyInstaller Development Team; (c) 2005-2009 Giovanni Bajo | `python/PyInstaller-COPYING.txt` | https://pyinstaller.org |
 
 Installed by `pip` next to the app but not inside the bundles (checked in the macOS bundle: no module of
-them is in the PyInstaller archive): flatbuffers 25.12.19 (Apache-2.0), protobuf 7.36.2 (BSD-3-Clause), as
+them is in the PyInstaller archive): flatbuffers 26.12.11 (Apache-2.0), protobuf 7.37.1 (BSD-3-Clause), as
 dependencies of onnxruntime. Build tools that are not shipped: pyinstaller-hooks-contrib, altgraph, macholib,
 setuptools.
 
@@ -589,10 +589,10 @@ Fotothiki starts them as programs of their own. The installed folder holds `THIR
 | restic (`restic.exe`) | 0.20.0 | BSD-2-Clause | Copyright (c) 2014, Alexander Neumann and the restic authors | https://github.com/restic/restic/blob/v0.20.0/LICENSE | https://github.com/restic/restic/tree/v0.20.0 |
 | Unison (`unison.exe`) | 2.54.0 | GPL-3.0-or-later | Copyright Benjamin C. Pierce and the Unison authors | `unison-LICENSE.txt` in the installed folder | https://github.com/bcpierce00/unison/tree/v2.54.0 |
 
-## Android app (2.5.0)
+## Android app (2.5.1)
 
-The APK `Fotothiki-2.5.0-android-arm64.apk` is built with Chaquopy from `mobile/app/` and carries Fotothiki's
-own `core/` code, a Python runtime and the packages below. The versions are those the 2.5.0 release build
+The APK `Fotothiki-2.5.1-android-arm64.apk` is built with Chaquopy from `mobile/app/` and carries Fotothiki's
+own `core/` code, a Python runtime and the packages below. The versions are those the 2.5.1 release build
 installed (read from its package metadata). The licences are those the upstream projects state; the
 licence files inside the Android wheels were **not verified**, and the texts are those in `licenses/`
 where the same licence is already there, otherwise "see upstream". The app shows the components and the
@@ -601,14 +601,13 @@ this table).
 
 | Component | Version | Licence (SPDX) | Upstream |
 |---|---|---|---|
-| Fotothiki (`core/`, the storage sync manager, the phone's own code) | 2.5.0 | GPL-3.0-or-later | this repository |
+| Fotothiki (`core/`, the storage sync manager, the phone's own code) | 2.5.1 | GPL-3.0-or-later | this repository |
 | Chaquopy (Gradle plugin and runtime) | 17.2.0 | MIT | https://github.com/chaquo/chaquopy |
 | CPython runtime and standard library (with OpenSSL and SQLite as built by Chaquopy; versions not verified) | 3.13 | PSF-2.0; OpenSSL: Apache-2.0; SQLite: public domain | https://www.python.org |
-| numpy (with `chaquopy_openblas` 0.2.20 and `chaquopy_libgfortran` 4.9) | 1.26.2 | BSD-3-Clause; OpenBLAS: BSD-3-Clause; libgfortran: GPL-3.0-or-later WITH GCC-exception-3.1 | https://numpy.org |
-| Pillow (with `chaquopy_freetype` 2.9.1 and `chaquopy_libjpeg` 1.5.3, libjpeg-turbo) | 11.0.0 | MIT-CMU; FreeType: FTL; libjpeg-turbo: IJG AND BSD-3-Clause | https://python-pillow.org |
+| numpy (the Android wheel from PyPI, with OpenBLAS 0.3.34, the GCC runtime library and LLVM libc++ inside) | 2.6.0 | BSD-3-Clause; OpenBLAS: BSD-3-Clause; GCC runtime library: GPL-3.0-or-later WITH GCC-exception-3.1; libc++: Apache-2.0 WITH LLVM-exception | https://numpy.org |
+| Pillow (our own Android build, `mobile/app/build_pillow.py`, with upstream's ImageMath fix f1d7ae17; libjpeg-turbo 3.2.1 inside, zlib from Android) | 13.0.0+fotothiki.1 | MIT-CMU; libjpeg-turbo: IJG AND BSD-3-Clause | https://python-pillow.org |
 | rawpy (our own Android build, `mobile/testbuild/wheels/build_rawpy.sh`) | 0.28.0 | MIT | https://github.com/letmaik/rawpy |
 | LibRaw (inside rawpy; with zlib from the NDK and libjpeg-turbo) | the one rawpy 0.28.0 carries; libjpeg-turbo 3.2.1 | LGPL-2.1 (chosen from "LGPL-2.1 or CDDL-1.0") | https://www.libraw.org |
-| `chaquopy_libcxx` (LLVM libc++ from the NDK) | 180000 | Apache-2.0 WITH LLVM-exception | https://libcxx.llvm.org |
 | `chaquopy_libffi` | 3.3 | MIT | https://github.com/libffi/libffi |
 | paramiko | 5.1.0 | LGPL-2.1-or-later | https://github.com/paramiko/paramiko |
 | cryptography (with OpenSSL and Rust crates compiled in) | 42.0.8 | Apache-2.0 OR BSD-3-Clause | https://github.com/pyca/cryptography |

@@ -113,3 +113,23 @@ Run `.venv/bin/python mobile/app/check_phone.py` from the checkout for the gener
 test. It uses a temporary library and checks exports with and without GPS, collision handling,
 sidecar compatibility, the holding folder and unchanged camera bytes. For an emulator use an
 explicit emulator serial for every adb command. Do not target a connected phone.
+
+### Image wheels
+
+Python 3.13 uses NumPy 2.6.0 from PyPI on arm64-v8a and x86_64. Keep rawpy
+built with NumPy 2 headers. The Chaquopy index alone still offers 1.26.2.
+Run the build from the full repository with patch, CMake and the NDK on PATH
+or configure ANDROID_HOME for the NDK. build_pillow.py verifies the source
+archives and builds Pillow 13.0.0+fotothiki.1 with the same ImageMath patch
+as the web image. It uses static libjpeg-turbo (with NEON on arm64-v8a) and Android zlib. Optional
+FreeType and Tk extensions are omitted. The phone uses native Android text. WebP, AVIF, TIFF
+compression and ImageCms were not in Chaquopy's Pillow 11 either: the phone writes WebP with
+Android's own encoder. The same sources give a byte-identical wheel.
+Rebuild both wheels after changing the patch. Bump the local version in the
+builder, build.sh and Gradle when changing the wheel contents to avoid cache reuse.
+Before release, check JPEG, PNG, RAW preview and SSH sync on a test library.
+
+Check the native modules on a phone or emulator with `check_android_wheels.py`; its first lines say how. It
+runs in **Fotothiki Dev** (`-PsideBySide=true`), which has its own data, and compares with the desktop: formats,
+the RAW and JPEG pictures, thumbnails, WebP, both ImageMath edge cases and SFTP on a throwaway server. Remove
+Fotothiki Dev afterwards. Keep this check out of distributed APKs.

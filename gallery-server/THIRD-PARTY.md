@@ -20,11 +20,11 @@ Debian packages in it carry their own licences, in `/usr/share/doc/<package>/cop
 | anyio | 4.16.0 | MIT | https://github.com/agronholm/anyio |
 | click | 8.5.1 | BSD-3-Clause | https://github.com/pallets/click |
 | h11 | 0.16.0 | MIT | https://github.com/python-hyper/h11 |
-| idna | 3.21 | BSD-3-Clause | https://github.com/kjd/idna |
+| idna | 3.22 | BSD-3-Clause | https://github.com/kjd/idna |
 | pip | 25.0.1 | MIT | https://pip.pypa.io/ |
-| starlette | 1.10.0 | BSD-3-Clause | https://github.com/Kludex/starlette |
+| starlette | 1.11.2 | BSD-3-Clause | https://github.com/Kludex/starlette |
 | typing_extensions | 4.16.0 | PSF-2.0 | https://github.com/python/typing_extensions |
-| uvicorn | 0.55.0 | BSD-3-Clause | https://github.com/Kludex/uvicorn |
+| uvicorn | 0.58.0 | BSD-3-Clause | https://github.com/Kludex/uvicorn |
 | zipstream-ng | 1.9.3 | LGPL-3.0-only | https://github.com/pR0Ps/zipstream-ng |
 
 `pip` comes with the base image. Test-only packages (pytest, httpx and their dependencies, in

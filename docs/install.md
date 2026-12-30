@@ -25,7 +25,7 @@ running with the screen off. It also includes the [Phone tab](guide/phone.md#pho
 and selection of multiple files for local deletion. If your copy lacks these features, compare
 its checksum with the current `SHA256SUMS` to see whether you have the updated file.
 
-Version 2.5.0 has all of this on every system, so updating to it is the simple way out.
+Version 2.5.0 and later have all of this on every system, so updating to it is the simple way out.
 
 ## Linux
 

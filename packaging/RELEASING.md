@@ -171,3 +171,14 @@ Attach `qt-everywhere-src-<version>.tar.xz`, `pyside-setup-everywhere-src-<versi
 `LibRaw-<version>.tar.gz` (the versions in `THIRD-PARTY-NOTICES.md`) to every release, next to the app bundles.
 With the APK also `paramiko-<version>.tar.gz` (LGPL), and check the "Android app" table of
 `THIRD-PARTY-NOTICES.md` against `mobile/app/android/app/build/python/pip/release/common/*.dist-info`.
+
+### Desktop dependency review
+
+Keep PySide6-Essentials and shiboken6 together at 6.12.1. Qualify the next
+supported pair before April 2027, separately from a desktop NumPy update.
+Run preview, thumbnail and face tests, then freeze and launch each desktop
+bundle. Verify Qt platform plugins, image loading and model inference.
+Before June 2027, compare the Ubuntu 22.04 builder with a supported successor.
+Inspect bundled ELF version requirements with readelf --version-info and
+launch on clean glibc 2.35 and current systems. Keep the 2.35 floor unless a
+support change is approved. Build x86_64 AppImages on native x86_64 Linux.

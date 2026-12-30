@@ -17,8 +17,8 @@ android {
         manifestPlaceholders["appLabel"] = "Fotothiki"
         minSdk = 29
         targetSdk = 36
-        versionCode = 20500  // major * 10000 + minor * 100 + patch, the desktop's version
-        versionName = "2.5.0"
+        versionCode = 20501  // major * 10000 + minor * 100 + patch, the desktop's version
+        versionName = "2.5.1"
         ndk { abiFilters += abis }  // phones, and the emulator on this computer
     }
     // Release signing comes from the environment (build.sh reads ~/.android/fotothiki-release.env), never from
@@ -81,9 +81,9 @@ chaquopy {
         buildPython("python3.13")
         pip {
             options("--find-links", wheels.absolutePath)
-            install("numpy==1.26.2")     // the newest NumPy Chaquopy builds for 3.13; desktop has 2.x
-            install("pillow==11.0.0")
-            install("paramiko")
+            install("numpy==2.6.0")       // PyPI Android wheels for both CPython 3.13 targets
+            install("pillow==13.0.0+fotothiki.1")
+            install("paramiko==5.1.0")
             install("rawpy==0.28.0")     // from ../wheels/dist
         }
     }

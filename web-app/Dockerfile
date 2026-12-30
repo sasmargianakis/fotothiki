@@ -1,4 +1,4 @@
-FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS python-base
+FROM python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f AS python-base
 
 # Backport GHSA-rr9w-vmjp-9cg9 from python-pillow/Pillow@f1d7ae17507a9131ee5f7599dd045a6ef4d40e08.
 # Build just the affected extension against the exact release used by the web wheel.

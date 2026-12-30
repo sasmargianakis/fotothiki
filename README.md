@@ -45,7 +45,9 @@ and WebP.
 
 ![The optional web app in a browser: the photos of a folder](docs/images/web-app.jpg)
 
-## New in 2.5.0
+## New in 2.5
+
+2.5.1 brings newer libraries, most of all on Android. The features came with 2.5.0:
 
 - [Import Lightroom presets](docs/guide/presets.md) and apply a look to a selection or a folder.
 - [Merge a panorama](docs/guide/panorama.md), preview the crop and choose whether to keep the separate photos.

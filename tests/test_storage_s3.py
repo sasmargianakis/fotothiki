@@ -1559,7 +1559,6 @@ def texts(error):
 @pytest.mark.parametrize("scenario", sorted(SCENARIOS))
 def test_a_login_never_leaks(scenario, make, fake, caplog, capsys):
     caplog.set_level(logging.DEBUG)
-    caplog.set_level(logging.DEBUG, logger="")
     store = make(part_size=10)
     fake.hook = SCENARIOS[scenario]
     outcomes = 0
