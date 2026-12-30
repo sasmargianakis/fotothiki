@@ -55,7 +55,7 @@ address or login of that library. A different library is refused.
 
 ## Browse
 
-**Your albums** has three tabs: **Folders**, **Tags** and **People**.
+**Your albums** has four tabs: **Folders**, **Tags**, **People** and [**Phone**](#phone-gallery).
 
 **Folders** lists the top folders of the library with the number of photos in each, subfolders
 included. Tap a folder to open it. Subfolders come first, then the photos in a grid. Back goes up one

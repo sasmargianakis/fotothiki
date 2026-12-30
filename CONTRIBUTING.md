@@ -17,8 +17,8 @@ Changes that do not fit, and will probably be declined: colour grading, tone cur
 profiles, video, a catalogue database, cloud services, accounts, telemetry or update checks. If you are
 unsure, open an issue and ask before you write code.
 
-Linux (x86_64) is the primary target and macOS (Apple Silicon) the second. Nothing platform-specific
-without a fallback. Windows is not supported yet.
+Linux (x86_64) is the primary target, macOS (Apple Silicon) the second, and Windows 10 and 11 (x64) are supported
+since 2.4.0. Nothing platform-specific without a fallback.
 
 A new screen or a notable change to the look of the UI should be discussed first in an issue, ideally with
 a sketch or a screenshot, before you build it.
@@ -111,7 +111,7 @@ dependency must have a licence compatible with GPL-3.0-or-later, and must be add
 Open an issue at `https://github.com/sasmargianakis/fotothiki/issues`. Please include:
 
 - the version (Help, F1, shows it; or `fotothiki --version`);
-- your system: Linux distribution and desktop, or macOS version; AppImage, pip or macOS app;
+- your system: Linux distribution and desktop, macOS, Windows or Android version; AppImage, pip, installer or app;
 - what you did, what you expected and what happened;
 - the file type involved (for example "Sony ARW"), and the camera if it seems related;
 - any message the app showed, word for word.

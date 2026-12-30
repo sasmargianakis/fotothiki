@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Questions and answers
+    url: https://fotothiki.com/docs/faq/
+    about: Cameras, Lightroom, privacy, backups and first-start warnings.
+  - name: A security problem
+    url: https://github.com/sasmargianakis/fotothiki/blob/main/SECURITY.md
+    about: Please report it privately. This page explains how.

@@ -72,7 +72,7 @@ It holds:
 | `secrets.json` | Only on Linux or macOS, if no system keyring is used (see [Credentials](#credentials)) |
 | `secrets.dpapi` (Windows) | Saved passwords and keys, protected for your Windows account |
 | `storage.json` | Storage sync: the kind of storage and its address, bucket or folder and user name, the library folder, this computer's name, the folders not kept here, your limits and the last result. No password or key. |
-| `storage-sync/state.sqlite` | Storage sync's memory: the paths, sizes, dates and fingerprints of the library's files, the contents of the settings files (edits, face names, tags) open questions, names of remote viewing copies and progress on interrupted inventory checks (a `.lock` file sits beside it) |
+| `storage-sync/state.sqlite` | Storage sync's memory: the paths, sizes, dates and fingerprints of the library's files, the contents of the settings files (edits, face names, tags), open questions, names of remote viewing copies and progress on interrupted inventory checks (a `.lock` file sits beside it) |
 | `storage-sync/previews/` | Only on a computer that shows photos from previews: their previews, thumbnails and an index of them |
 | `web-requests.sqlite` | Only if you shared through your web server: a digest and a random number for a request the server has not yet accepted |
 | `fotothiki.conf` (Linux), `settings.ini` (Windows) | Window settings, mapped folders, favourites |
@@ -193,8 +193,13 @@ You are responsible for the server, its HTTPS certificate and its storage. See
 
 ### Export
 
-Exported JPEG and WebP files carry an sRGB colour profile and **no EXIF**: no GPS, no camera data. If you
-switch on *Write tags as keywords*, your tags for each photo are written into the file as XMP keywords
+JPEG and WebP files exported on a computer carry an sRGB colour profile and **no camera data**: no GPS position,
+no camera or lens, no date. They do carry one EXIF field that Fotothiki writes itself, *Software*, with the text
+`Fotothiki export` and a 16-character code. The code is worked out from the photo's path, so that a later export
+of the same photo replaces the earlier file and never one that is not an export. The path itself is not in the
+file, but anyone who has two exports of the same photo can see that they belong together.
+
+If you switch on *Write tags as keywords*, your tags for each photo are written into the file as XMP keywords
 (`dc:subject`), and nothing else is added. This is off by default. Anyone who receives the file can read
 those keywords.
 

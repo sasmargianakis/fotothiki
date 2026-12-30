@@ -7,6 +7,10 @@ always takes its edits, its RAW + JPEG partner and its `_edited.jpg` copy with i
 taken gets `-2` added; nothing is overwritten. Every move and rename can be undone from the bar that
 appears afterwards.
 
+There is no catalogue to import into. Edits, tags and names are small files in a hidden `.fotothiki` folder beside
+the photos, so they travel with the folder. Fotothiki also keeps an index on this computer to search tags and
+people quickly; it is made from those files and can be made again.
+
 ## Move photos to another folder
 
 **Drag** the selected photos onto a folder in the folder list, or use **Cut and Paste**:

@@ -6,7 +6,7 @@ sequence, from the first click to the result.
 | Page | What it covers |
 |---|---|
 | [Getting started](getting-started.md) | Add a folder, browse, search, sort, favourites, open a photo, zoom, full view, shortcuts |
-| [Edit](edit.md) | Auto, the six Light sliders, before and after, copy and paste edits, image details, lens correction, Effects |
+| [Edit](edit.md) | Auto, the six Light sliders, before and after, copy and paste edits, image details, lens correction, Effects, [which files open](edit.md#which-files-open) |
 | [Presets](presets.md) | Import Lightroom presets from a zip, rar or folder, put one on a photo, a selection or a folder, export and delete them |
 | [Crop and straighten](crop.md) | Social-media shapes, moving the frame, straighten and Auto straighten, rotate and flip, straighten many photos at once |
 | [Panorama](panorama.md) | Merge overlapping photos into one wide picture, Auto crop, keep or remove the single photos |
@@ -22,6 +22,8 @@ sequence, from the first click to the result.
 | [Storage sync](storage-sync.md) | Keep a library in sync through S3, SFTP or WebDAV |
 | [Android app](phone.md) | Browse the library on your phone by folder, tag or person, keep albums offline, tag, edit, share and export, [check local photos and free up space](phone.md#phone-gallery) |
 | [Web app](web-app.md) | Open the library in any browser from a server you run: browse, tag, edit, export and share galleries |
+
+Coming from Lightroom? Start with [Switching from Lightroom](../switching-from-lightroom.md).
 
 Press **F1** in the app at any time for the list of keyboard shortcuts. On a Mac, read ⌘ wherever the guide
 says Ctrl.

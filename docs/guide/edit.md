@@ -79,4 +79,34 @@ The **Effects** button on the right rail (the sparkle) opens a second panel:
 
 ![Texture, Dehaze, Vignette and Glow applied](../images/guide/edit-10-effects.jpg)
 
+## Which files open
+
+| Kind | File types |
+|---|---|
+| RAW | Sony `.arw`, Canon `.cr2` and `.cr3`, Nikon `.nef`, Fujifilm `.raf`, Olympus and OM System `.orf`, Panasonic `.rw2`, Pentax `.pef`, Samsung `.srw`, and `.dng` from any maker |
+| Pictures | JPEG, PNG, TIFF and WebP |
+
+HEIC, AVIF and video files are not shown.
+
+RAW files are read with LibRaw 0.22, so what counts is whether your camera is in LibRaw's
+[list of supported cameras](https://www.libraw.org/supported-cameras). Fotothiki is used every day with Sony ARW
+and DNG files. The other formats have had much less testing with real cameras, so open a copy of a few files
+from yours before you rely on it. One known gap: Nikon's High Efficiency RAW (HE and HE\*), an option on the
+Z 6III, Z 8, Z 9 and Z f, cannot be read.
+
+A stitched panorama saved as DNG that is too large for LibRaw, for example 300 megapixels from Lightroom, opens
+at a reduced size, and a note in the view says so.
+
+## What the editor does not do
+
+- There is no white balance slider. A RAW photo opens with the white balance the camera recorded; a
+  [preset](presets.md) can shift it.
+- There are no masks, gradients or brushes for local adjustments, and no sharpening slider.
+- Lens correction straightens wide-angle distortion. It does not use lens profiles.
+- Colours are worked on and exported in sRGB. A JPEG or TIFF in a wider profile, such as Adobe RGB or Display P3,
+  is read as if it were sRGB, so its colours can look different.
+
+If your work depends on one of these, [darktable](https://www.darktable.org/) or
+[RawTherapee](https://www.rawtherapee.com/) may suit you better. They are also free software.
+
 Next: [Presets](presets.md).

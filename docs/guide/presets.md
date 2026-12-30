@@ -56,6 +56,21 @@ A preset can also apply tone curves, colour mixing, black and white, split tonin
 balance shift. Lightroom and Fotothiki process colours differently, so check the preview before
 applying a look to a whole folder.
 
+### What comes over from Lightroom
+
+| In the preset | In Fotothiki |
+|---|---|
+| Exposure, Whites, Blacks, Dehaze, Vibrance, Saturation | The same value |
+| Contrast, Highlights, Shadows, Vignette, Grain, luminance noise reduction | Scaled to fit Fotothiki's own sliders |
+| Clarity | Becomes Texture, at half the strength |
+| Tone curves, colour mixer (HSL), black and white mix, split toning | Applied with the preset; there are no sliders to change them |
+| White balance | Only a shift, warmer or cooler. A fixed temperature is left out, and the note says so |
+| Sharpening above the default, masks, gradients and brushes, camera calibration, lens corrections, Auto tone | Left out, and named in the note |
+| Camera profile or Look, the Texture slider, midtone and global colour grading | Left out without a note |
+
+A preset is a look, not your saved edits: Fotothiki does not read a Lightroom catalogue. See
+[Switching from Lightroom](../switching-from-lightroom.md).
+
 ## 4. Put a preset on many photos
 
 Select the photos in the grid, right-click one of them and choose **Apply preset…**. Pick the preset on the

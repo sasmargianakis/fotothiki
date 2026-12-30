@@ -1,0 +1,34 @@
+name: A RAW file does not open, or looks wrong
+description: Tell us which camera works and which does not. Reports of files that work are welcome too.
+body:
+  - type: input
+    id: camera
+    attributes:
+      label: Camera
+      placeholder: Canon EOS R6 Mark II
+    validations:
+      required: true
+  - type: input
+    id: mode
+    attributes:
+      label: File type and RAW setting in the camera
+      placeholder: CR3, compressed RAW
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Fotothiki version and system
+      placeholder: 2.5.1, Linux AppImage
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What do you see?
+      description: Does it open at 100 %? Are the colours right? Does Export work? Copy any message word for word.
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: Please do not attach a private photo. If a file is needed, we will ask for one with a harmless picture.

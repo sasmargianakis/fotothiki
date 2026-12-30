@@ -5,7 +5,8 @@ Backup and Sync are optional. They need extra tools (restic, Unison and OpenSSH;
 Unison come with the installer and OpenSSH is part of Windows. Both can run for a long
 time; the app keeps the computer awake while they run.
 
-Step-by-step screenshots are in the user guide: [Backup](guide/backup.md) and [Sync](guide/sync.md).
+Step-by-step screenshots are in the user guide: [Backup](guide/backup.md), [Sync](guide/sync.md) and
+[Storage sync](guide/storage-sync.md).
 
 Before you use either, read what each one sends and stores in [Data and privacy](data-and-privacy.md).
 
@@ -13,6 +14,22 @@ Before you use either, read what each one sends and stores in [Data and privacy]
 - **Sync** makes two libraries the same, so you can work on either computer. A sync is not a backup:
   if you delete a photo on one side, Sync deletes it on the other (after a preview, and with a 30-day holding
   folder). Keep a backup as well.
+- **Storage sync** keeps several computers and an Android phone on one library through storage you choose. It has
+  its own guide: [Storage sync](guide/storage-sync.md).
+
+## Which one do I need?
+
+| | Backup | Sync | Storage sync |
+|---|---|---|---|
+| **Use it to** | Get photos back after a mistake, a broken disk or a theft | Work on two computers, or carry the library on a drive | Share one library between several computers and a phone |
+| **Where the copy is** | Your server, over SFTP | The other computer, or an external drive | Your S3, WebDAV or SFTP storage |
+| **Can the server read the photos?** | No. They are encrypted on your computer first | There is no server in between | Yes. They are ordinary files there |
+| **You delete a photo** | Earlier backups still have it | It is deleted on the other side after a preview, and held for 30 days | It is deleted on every device, and held for 30 days |
+| **It runs** | When you press *Back up now* | When you press *Sync now* | By itself, or only on *Sync now* |
+| **It needs** | restic and OpenSSH | Unison and OpenSSH | Nothing extra |
+
+Most people who sync want a backup too. A sync copies your mistakes to every device; a backup is the copy from
+before the mistake.
 
 ## Backup
 

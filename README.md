@@ -2,15 +2,19 @@
 
 <img src="src/fotothiki/data/icon-256.png" width="104" height="104" align="left" hspace="12" alt="Fotothiki icon">
 
-Fotothiki (Greek Φωτοθήκη, "photo library") is a Lightroom alternative for Linux, macOS and Windows. It gives you
-the tools most photographers use every day in one app: browse and organise, develop RAW and JPEG, crop and
-straighten, remove spots, tag photos and people, export, share galleries with clients, back up to your own
-storage, and keep two computers in sync.
+Fotothiki (Greek Φωτοθήκη, "photo library") is a free, open-source Lightroom alternative for Linux, macOS and Windows.
+It gives you the tools most photographers use every day in one app: browse and organise, develop RAW and JPEG,
+crop and straighten, remove spots, tag photos and people, export, share galleries with clients, back up to your
+own storage, and keep your computers in sync.
+
+**[Website](https://fotothiki.com/)** · **[Download](https://fotothiki.com/download/)** ·
+[User guide](docs/guide/README.md) · [Switching from Lightroom](docs/switching-from-lightroom.md) ·
+[Compared with other programs](https://fotothiki.com/docs/compare/) · [Questions](https://fotothiki.com/docs/faq/)
 
 <br clear="left">
 
-It covers a whole photo workflow, from the camera card to the delivered gallery, and it is used that way
-every day in a working photography business.
+It covers a whole photo workflow, from the camera card to the delivered gallery. It is made by someone with 30 years
+of Linux experience and used that way every day in a professional photography business.
 
 - **Your photos stay yours.** They remain ordinary files in ordinary folders. Nothing is imported into a
   catalogue, and an original file is never changed.
@@ -27,7 +31,8 @@ every day in a working photography business.
 - **Private.** No account, no subscription, no cloud service. Face recognition runs on your computer.
 
 It reads RAW files (Sony ARW, Canon CR2/CR3, Nikon NEF, Adobe DNG and several others) and JPEG, PNG, TIFF
-and WebP.
+and WebP. See [which files open](docs/guide/edit.md#which-files-open) for the full list and what has been tested, and
+[what the editor does not do](docs/guide/edit.md#what-the-editor-does-not-do) before you decide.
 
 ## Screenshots
 
@@ -58,7 +63,7 @@ and WebP.
 
 ## What it does
 
-- **Browse:** map any local folder, walk its subfolders in a tree, star favourites, search by file name,
+- **Browse:** map any local folder, walk its subfolders in a tree, mark favourite folders, search by file name,
   sort, and choose a thumbnail size. Right-click a folder and choose *Refresh* to pick up changes made
   outside the app.
 - **Edit:** Exposure, Contrast, Highlights, Shadows, Whites and Blacks, or *Auto*. An Effects panel adds
@@ -169,7 +174,8 @@ Windows: run `Fotothiki-<version>-windows-x64-setup.exe`. It is not signed, so s
 Android: download `Fotothiki-<version>-android-arm64.apk` on the phone and open it. See
 [docs/install.md](docs/install.md#android).
 
-Release files are listed on `https://github.com/sasmargianakis/fotothiki/releases`. Each release has a
+Release files are on the [download page](https://fotothiki.com/download/) and under
+[Releases](https://github.com/sasmargianakis/fotothiki/releases). Each release has a
 `SHA256SUMS` file to check them against.
 
 ## First steps

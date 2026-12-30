@@ -1,0 +1,43 @@
+name: Something is wrong
+description: The app did something it should not, or did not do what the guide says.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not attach private photos, your settings folder, passwords, keys or server addresses: everything here is
+        public. If it puts someone's photos or passwords at risk, follow
+        [SECURITY.md](https://github.com/sasmargianakis/fotothiki/blob/main/SECURITY.md) instead.
+  - type: input
+    id: version
+    attributes:
+      label: Fotothiki version
+      description: Press F1 in the app, or run `fotothiki --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: build
+    attributes:
+      label: Which one do you use?
+      options: [Linux AppImage, macOS app, Windows installer, Android app, pip or pipx, Web app, Gallery server]
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Your system
+      placeholder: Ubuntu 26.04 with GNOME, macOS 27, Windows 11, Android 16
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you saw. Copy any message word for word.
+    validations:
+      required: true
+  - type: input
+    id: files
+    attributes:
+      label: Kind of photo, if it matters
+      placeholder: Sony ARW from an A7 III, 300-megapixel DNG panorama
