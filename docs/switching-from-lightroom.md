@@ -7,7 +7,8 @@ says what comes over, what does not, and how to try it with five photos first.
 
 | You have | In Fotothiki |
 |---|---|
-| Photos in folders on a disk (Lightroom Classic) | Open as they are. Add the folder; nothing is imported or copied |
+| Photos in folders on a disk (Lightroom Classic) | Open as they are. Add the folder; nothing is imported or copied, and there is no catalogue to build or load, so you can browse straight away |
+| A computer without much power or memory | Enough for browsing. Fotothiki is a small app written in Python: it starts in about a second and uses about 200 MB of memory with a folder of 500 photos open (measured on our Linux desktop). Editing large RAW files takes more |
 | Photos only in Adobe's cloud (Lightroom) | Not reachable. Download the originals to a disk first |
 | Edits in the catalogue | Not read. Export a finished JPEG of each edited photo you want to keep |
 | Develop presets, `.xmp` and `.lrtemplate` | [Imported](guide/presets.md), with a list of what is [left out](guide/presets.md#what-comes-over-from-lightroom) |
