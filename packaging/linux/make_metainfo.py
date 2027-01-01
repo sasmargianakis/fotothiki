@@ -23,7 +23,7 @@ SUMMARY = "Edit RAW photos and organise them in folders"
 PARAGRAPHS = (
     "Fotothiki takes photos from the camera card to the delivered client gallery. Your photos stay ordinary files in "
     "ordinary folders: there is no catalogue, no account and no subscription.",
-    "It is a free alternative to Lightroom for everyday work, and is used every day in a photography business.",
+    "It is a free alternative to Lightroom for everyday work.",
 )
 FEATURES = (
     "Develop RAW and JPEG photos with light sliders, one-click Auto and effects",

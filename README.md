@@ -14,7 +14,7 @@ own storage, and keep your computers in sync.
 <br clear="left">
 
 It covers a whole photo workflow, from the camera card to the delivered gallery. It is made by someone with 30 years
-of Linux experience and used that way every day in a professional photography business.
+of Linux experience who uses it every day.
 
 - **Your photos stay yours.** They remain ordinary files in ordinary folders. Nothing is imported into a
   catalogue, and an original file is never changed.
