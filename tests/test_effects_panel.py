@@ -74,6 +74,36 @@ def test_sliders_change_the_session_and_reset_puts_them_back(qapp, tmp_path):
     assert panel.row("vignette").slider.value() == 0
 
 
+def test_protect_follows_sharpen_and_goes_back_to_30(qapp, tmp_path):
+    photo = tmp_path / "p.jpg"
+    photo.touch()
+    session = EditSession(persist=False)
+    panel = EffectsPanel(session)
+    sharpen, protect = panel.row("sharpen"), panel.row("sharpen_protect")
+    session.set_photo(photo)
+    assert sharpen.isEnabled() and not protect.isEnabled() and protect.value.text() == "30"
+    assert not panel.reset_button.isEnabled()
+    sharpen.slider.setValue(45)
+    assert protect.isEnabled() and sharpen.value.text() == "45"
+    protect.slider.setValue(70)
+    assert (session.settings.sharpen, session.settings.sharpen_protect) == (45, 70)
+    session.copy()
+    panel.reset_button.click()
+    assert session.settings == EditSettings() and protect.slider.value() == 30 and not protect.isEnabled()
+    session.paste([photo])
+    assert session.settings == EditSettings(sharpen=45, sharpen_protect=70)
+    session.set_photo(None)
+    assert not sharpen.isEnabled() and not protect.isEnabled()
+
+
+def test_detail_section_and_its_order(qapp):
+    panel = EffectsPanel(EditSession(persist=False))
+    assert panel.section("Detail").label.text() == "Detail"
+    rows = [w.name.text() for w in panel.section("Detail").body.findChildren(type(panel.row("sharpen")))]
+    assert rows == ["Sharpen", "Protect smooth areas", "Denoise"]
+    assert panel.minimumSizeHint().height() < 400  # it scrolls, so it does not push the window's smallest size up
+
+
 def test_edit_reset_and_auto_leave_the_effects_alone(qapp, tmp_path):
     photo = tmp_path / "p.jpg"
     photo.touch()
@@ -131,11 +161,11 @@ def test_edit_panel_sections_fold_and_scroll(qapp, tmp_path):
     panel.resize(theme_width(), 400)
     panel.show()
     try:
-        for name in ("light", "details", "lens"):
+        for name in ("light", "balance", "details", "lens"):
             assert panel.section_open(name)
             panel.set_section_open(name, False)
             assert not panel.section_open(name)
-        for name in ("light", "details", "lens"):
+        for name in ("light", "balance", "details", "lens"):
             panel.set_section_open(name, True)
         bar = panel._scroll.verticalScrollBar()
         assert bar.maximum() > 0  # too tall for 400 px: the body scrolls
@@ -174,3 +204,24 @@ def test_image_details_show_exif_and_the_decoded_size(qapp, tmp_path):
                                      full_size=(5568, 4872)))
     texts = [w.text() for w in panel._content.findChildren(QLabel)]
     assert any("5568" in t for t in texts)
+
+
+def test_white_balance_section_drives_the_session(qapp, tmp_path):
+    from fotothiki.core.grade import Grade
+
+    session, panel = _lens_panel(tmp_path)
+    assert not panel.as_shot_button.isEnabled() and not panel.reset_button.isEnabled()
+    assert not panel.pick_button.isEnabled()  # not decoded yet
+    session.update(preset="P", grade=Grade(temp=12, saturation=-10))  # what a preset leaves
+    assert panel.row("temp").value.text() == "+12" and panel.row("tint").slider.value() == 0
+    panel.row("tint").slider.setValue(-30)
+    assert session.settings.grade == Grade(temp=12, tint=-30, saturation=-10) and session.settings.preset == "P"
+    assert panel.as_shot_button.isEnabled() and panel.reset_button.isEnabled()
+    panel.as_shot_button.click()
+    assert session.settings.grade == Grade(saturation=-10) and not panel.as_shot_button.isEnabled()
+    panel.reset_button.click()
+    assert session.settings == EditSettings() and not panel.reset_button.isEnabled()
+    panel.row("temp").slider.setValue(1)
+    assert panel.reset_button.isEnabled()
+    session.set_photo(None)
+    assert not panel.row("temp").isEnabled() and panel.row("temp").slider.value() == 0

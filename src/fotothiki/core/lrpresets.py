@@ -367,8 +367,9 @@ def _convert(settings: dict) -> tuple[dict, dict, tuple[str, ...]]:
         edit["denoise"] = num("LuminanceSmoothing") * _DENOISE if _on(settings, "EnableDetail") else 0
 
     # --- Colour
-    put(grade, "temp", num("IncrementalTemperature"))
-    put(grade, "tint", num("IncrementalTint"))
+    for name, key in (("temp", "IncrementalTemperature"), ("tint", "IncrementalTint")):
+        if num(key) is not None:
+            grade[name] = min(100.0, max(-100.0, num(key)))  # Lightroom's own range; the app's sliders go further
     put(grade, "saturation", num("Saturation"))
     put(grade, "vibrance", num("Vibrance"))
     for name, keys in (("curve", ("ToneCurvePV2012", "ToneCurve")), ("curve_red", ("ToneCurvePV2012Red",)),
@@ -457,6 +458,19 @@ def apply(settings: EditSettings, preset: Preset) -> EditSettings:
 def without_preset(settings: EditSettings) -> EditSettings:
     """``settings`` with the colour grade and the preset's name taken off; the sliders stay where they are."""
     return replace(settings, grade=grademod.Grade(), preset="")
+
+
+def remove_preset(settings: EditSettings, presets: Iterable[Preset]) -> EditSettings:
+    """``without_preset``, but a white balance the user set stays. ``presets`` are the kept ones with the name of the
+    photo's preset: where one of them still has its own shift on the photo, that shift goes. When none can be read,
+    nobody can tell whose the white balance is, and it stays."""
+    mine = {key: getattr(settings.grade, key) for key in ("temp", "tint")}
+    for preset in presets:
+        shift = {key: preset.grade[key] for key in mine if key in preset.grade}
+        if shift and all(mine[key] == value for key, value in shift.items()):
+            mine.update(dict.fromkeys(shift, 0))
+            break
+    return replace(settings, grade=grademod.Grade(**mine), preset="")
 
 
 # ---------------------------------------------------------------------------

@@ -1,6 +1,10 @@
 """The colour grade (core/grade.py) and its place in the tone pipeline."""
 
+import hashlib
+from dataclasses import replace
+
 import numpy as np
+import pytest
 
 from fotothiki.core import develop, grade
 from fotothiki.core.develop import EditSettings
@@ -147,3 +151,72 @@ def test_copy_paste_carries_the_grade_but_not_the_crop():
     crop = CropSettings.from_dict({"turns": 1})
     pasted = EditSettings(crop=crop).with_look(source)
     assert pasted.grade == source.grade and pasted.preset == "P" and pasted.crop == crop
+
+
+# ---- white balance ----------------------------------------------------------------------------
+@pytest.mark.parametrize("scene_referred", [True, False])
+@pytest.mark.parametrize("light", [(0.24, 0.20, 0.15), (0.15, 0.20, 0.24), (0.20, 0.23, 0.19), (0.21, 0.18, 0.2),
+                                   (0.42, 0.20, 0.07), (0.05, 0.20, 0.24)])  # a warm lamp, under water
+def test_the_picked_area_becomes_grey(light, scene_referred):
+    rng = np.random.default_rng(3)
+    spot = np.clip(np.array(light) * 65535 + rng.normal(0, 60, (5, 5, 3)), 0, 65535).astype(np.uint16)
+    temp, tint = grade.neutral_shift(spot)
+    assert abs(temp) < grade.WB_LIMIT and abs(tint) < grade.WB_LIMIT
+    flat = np.round(spot.reshape(-1, 3).mean(axis=0)).astype(np.uint16)[None, None]
+    for settings in (EditSettings(), EditSettings(exposure=0.7, contrast=40, whites=20, blacks=-20)):
+        shown = develop.render(flat, None, replace(settings, grade=Grade(temp=temp, tint=tint)), scene_referred)
+        assert np.ptp(shown.astype(int)) <= 2
+    assert np.ptp(develop.render(flat, None, EditSettings(), scene_referred).astype(int)) > 2
+
+
+def test_a_neutral_spot_needs_no_shift_and_a_strong_cast_is_clamped():
+    assert grade.neutral_shift(np.full((5, 5, 3), 9000, np.uint16)) == (0, 0)
+    assert grade.neutral_shift(np.array([[[60000, 12000, 1000]]], np.uint16))[0] == -grade.WB_LIMIT
+    assert grade.neutral_shift(np.array([[[400, 60000, 12000]]], np.uint16)) == (grade.WB_LIMIT, grade.WB_LIMIT)
+
+
+def test_only_the_white_balance_goes_past_100():
+    wide = Grade.from_dict({"temp": -298, "tint": 277, "saturation": 298, "vibrance": -298, "balance": 298})
+    assert wide == Grade(temp=-298, tint=277, saturation=100, vibrance=-100, balance=100)
+    assert Grade.from_dict(wide.to_dict()) == wide
+    assert Grade.from_dict({"temp": 9999, "tint": -9999}) == Grade(temp=grade.WB_LIMIT, tint=-grade.WB_LIMIT)
+
+
+@pytest.mark.parametrize("pixel, why", [((0, 0, 0), "dark"), ((90, 90, 90), "dark"), ((20, 9000, 9000), "dark"),
+                                        ((65535, 65535, 65535), "bright"), ((65535, 30000, 20000), "bright")])
+def test_a_spot_without_colour_information_is_refused(pixel, why):
+    with pytest.raises(grade.UnusableSpot, match=why):
+        grade.neutral_shift(np.full((5, 5, 3), pixel, np.uint16))
+
+
+def test_one_clipped_pixel_in_the_spot_is_enough_to_refuse_it():
+    spot = np.full((5, 5, 3), 30000, np.uint16)
+    spot[2, 2, 0] = 65535
+    with pytest.raises(grade.UnusableSpot):
+        grade.neutral_shift(spot)
+
+
+def test_photos_without_a_white_balance_keep_their_look_and_code():
+    """Codes and pixels as version 2.5.1 made them: thumbnails on disk and on the storage are named by the code."""
+    plain = EditSettings(exposure=0.5, contrast=10, shadows=20)
+    assert settings_token(plain) == "ae2531092f48"
+    preset = EditSettings(preset="P", grade=Grade(temp=20, curve=((0, 12), (255, 250))))
+    assert settings_token(preset) == "526713115e15"
+    ramp = np.linspace(0, 65535, 24 * 32 * 3).astype(np.uint16).reshape(24, 32, 3)
+    for settings, digest in ((EditSettings(exposure=0.5, contrast=10), "5b5dcc2bdd19"), (preset, "26928eb69b82"),
+                             (EditSettings(grade=Grade(temp=28)), "63d5fa9336aa"),
+                             (EditSettings(grade=Grade(temp=-100, tint=100)), "050083779609")):
+        assert hashlib.sha1(develop.render(ramp, None, settings).tobytes()).hexdigest()[:12] == digest
+
+
+@pytest.mark.parametrize("scene_referred", [True, False])
+@pytest.mark.parametrize("temp, tint", [(-298, 121), (258, 300), (-200, 0)])
+def test_a_strong_shift_keeps_burnt_out_whites_white(temp, tint, scene_referred):
+    strong = EditSettings(grade=Grade(temp=temp, tint=tint))
+    white = np.full((1, 1, 3), 65535, np.uint16)
+    assert develop.render(white, None, strong, scene_referred).min() >= 254
+    # below the sensor's limit only the gains count
+    pixel = np.array([[[50000, 30000, 9000]]], np.uint16)
+    gains = np.array(grade.wb_gains(strong.grade))
+    expected = develop.render(np.minimum(pixel * gains + 0.5, 65535).astype(np.uint16), None, EditSettings(), scene_referred)
+    assert np.array_equal(develop.render(pixel, None, strong, scene_referred), expected)

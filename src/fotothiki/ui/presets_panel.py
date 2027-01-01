@@ -217,7 +217,15 @@ class PresetsPanel(QFrame):
         self._sync(self._session.settings)
 
     def remove_preset(self) -> None:
-        self._session.set_settings(lrpresets.without_preset(self._session.settings))
+        """Take the preset's colours and name off; a white balance the user set stays."""
+        settings, presets = self._session.settings, []
+        for entry in self._library.entries:
+            if entry.name == settings.preset:
+                try:
+                    presets.append(lrpresets.load(entry))
+                except (OSError, lrpresets.PresetError):
+                    pass
+        self._session.set_settings(lrpresets.remove_preset(settings, presets))
 
     def _on_hovered(self, entry: Entry | None) -> None:
         if entry is None or self._session.photo is None:

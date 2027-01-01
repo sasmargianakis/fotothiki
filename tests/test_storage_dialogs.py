@@ -13,11 +13,20 @@ from fotothiki.core import held
 from fotothiki.core import storage_config as sc
 from fotothiki.core.storagesync import engine as eng
 from fotothiki.drives import VolumeMonitor
+from fotothiki.ui import backup_format as fmt
 from fotothiki.ui import storage_dialogs as sd
 
 KEEP = (ss.Choice("Keep Laptop's", eng.THEIRS), ss.Choice("Keep this computer's", eng.MINE))
 LAPTOP = datetime(2026, 12, 3, 21, 14)
 MINE = datetime(2026, 12, 5, 9, 2)
+
+
+class ClockLaterThatMonth(datetime):
+    """``datetime`` with the clock stopped in the year of LAPTOP and MINE, days after both."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return datetime(2026, 12, 20, 12, 0)
 
 
 @pytest.fixture
@@ -86,7 +95,8 @@ def simple(qid, kind=ss.Q_FILE, **kw):
                            kw.pop("path", "Trips/2026/Crete/route.gpx"), choices=kw.pop("choices", KEEP), **kw)
 
 
-def test_edits_question_shows_both_versions_and_answers(qapp, make_storage, dialogs, tmp_path):
+def test_edits_question_shows_both_versions_and_answers(qapp, make_storage, dialogs, tmp_path, monkeypatch):
+    monkeypatch.setattr(fmt, "datetime", ClockLaterThatMonth)
     s = make_storage()
     s._questions = [edits_view(tmp_path), simple("b")]
     d = open_(dialogs, sd.QuestionsDialog(s))

@@ -52,6 +52,8 @@ class PhotoInfo:
     file_size: int | None = None
     file_name: str = ""
     gps: tuple[float, float] | None = None
+    make: str | None = None   # the maker and the model as the file has them; ``camera`` is for people
+    model: str | None = None
 
 
 # ---------------------------------------------------------------- reading
@@ -337,6 +339,8 @@ def _build(ifd0: dict, exif: dict, gps: dict, **extra) -> PhotoInfo:
         white_balance=_int(exif.get(0xA403)),
         taken=_date(exif.get(0x9003)) or _date(ifd0.get(_TAG_DATETIME)),
         gps=_gps(gps),
+        make=_text(ifd0.get(_TAG_MAKE)),
+        model=_text(ifd0.get(_TAG_MODEL)),
         **extra,
     )
 

@@ -261,6 +261,19 @@ actions.push(["Edit",async path=>{
     input.oninput=()=>{state.light[i]=Number(input.value);sync()};
     label.append(value,input);controls.append(label);sliders.push({name,value,input});
   });
+  const asShot=btn("As shot",()=>{state.wb.fill(0);showBalance();render()});
+  const heading=el("div","","bar");heading.append(el("h2","White balance","grow"),asShot);controls.append(heading);
+  const shifts=["Temperature","Tint"].map((name,i)=>{
+    const label=el("label"),value=el("span"),input=el("input");
+    Object.assign(input,{type:"range",min:-state.wb_limit,max:state.wb_limit,step:1});
+    input.oninput=()=>{state.wb[i]=Number(input.value);showBalance();render()};
+    label.append(value,input);controls.append(label);return{name,value,input};
+  });
+  function showBalance(){
+    shifts.forEach((s,i)=>{s.input.value=state.wb[i];s.value.textContent=s.name+"  "+state.wb[i]});
+    asShot.disabled=!state.wb.some(Boolean);
+  }
+  showBalance();
   for(const tool of adjustmentTools)tool({state,render,controls,img,bar,path});
   sync();
 }]);

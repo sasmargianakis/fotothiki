@@ -60,9 +60,11 @@ cat > "$APPDIR/fotothiki.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=Fotothiki
-Comment=Browse folders of photos and make basic light edits
+Comment=Edit RAW photos, organise folders, back up and share galleries
 Exec=fotothiki %f
 Icon=fotothiki
+GenericName=Photo editor
+Keywords=photo;RAW;photography;editor;Lightroom;backup;gallery;
 Terminal=false
 Categories=Graphics;Photography;
 EOF
@@ -72,6 +74,10 @@ HERE="$(dirname "$(readlink -f "$0")")"
 exec "$HERE/usr/lib/fotothiki/fotothiki" "$@"
 EOF
 chmod +x "$APPDIR/AppRun"
+# What software catalogues show about the app (AppStream). Checked by tests/test_linux_metainfo.py, not by
+# appimagetool, which needs appstreamcli and the network: that is why --no-appstream stays below.
+mkdir -p "$APPDIR/usr/share/metainfo"
+python3 packaging/linux/make_metainfo.py "$APPDIR/usr/share/metainfo/com.fotothiki.Fotothiki.metainfo.xml"
 
 download_checked "https://github.com/AppImage/appimagetool/releases/download/$APPIMAGETOOL_TAG/appimagetool-$ARCH.AppImage" "$TOOL" "$TOOL_SHA256"
 download_checked "https://github.com/AppImage/type2-runtime/releases/download/$RUNTIME_TAG/runtime-$ARCH" "$RUNTIME" "$RUNTIME_SHA256"

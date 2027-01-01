@@ -17,8 +17,8 @@ android {
         manifestPlaceholders["appLabel"] = "Fotothiki"
         minSdk = 29
         targetSdk = 36
-        versionCode = 20501  // major * 10000 + minor * 100 + patch, the desktop's version
-        versionName = "2.5.1"
+        versionCode = 20600  // major * 10000 + minor * 100 + patch, the desktop's version
+        versionName = "2.6.0"
         ndk { abiFilters += abis }  // phones, and the emulator on this computer
     }
     // Release signing comes from the environment (build.sh reads ~/.android/fotothiki-release.env), never from
@@ -63,7 +63,7 @@ val licenceAssets = layout.buildDirectory.dir("licence-assets").get().asFile  //
 val copyLicences = tasks.register<Sync>("copyLicences") {  // Sync: a text no longer listed leaves the folder
     from(repo.resolve("LICENSE")) { rename { "GPL-3.0.txt" } }
     from(repo.resolve("licenses")) {
-        include("LGPL-2.1.txt", "Apache-2.0.txt", "GCC-Runtime-Library-Exception-3.1.txt")
+        include("LGPL-2.1.txt", "LGPL-3.0.txt", "Apache-2.0.txt", "GCC-Runtime-Library-Exception-3.1.txt")
     }
     from(repo.resolve("licenses/python")) {
         include("CPython-LICENSE.txt", "Pillow-LICENSE.txt", "rawpy-LICENSE.txt",

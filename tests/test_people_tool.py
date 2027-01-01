@@ -66,6 +66,28 @@ def test_a_polygon_follows_the_photo_through_zoom(qapp, state, tmp_path):
     assert abs(box.left() - corner.x()) < 0.01 and abs(box.top() - corner.y()) < 0.01
 
 
+def test_frames_follow_a_lens_profile(qapp, state, tmp_path):
+    """A face is found on the photo as the camera saw it, so its frame moves with the straightened lines; where the
+    camera had already straightened the preview it was found on, the frame stays."""
+    from fotothiki.core import lens
+    from lens_support import profile
+
+    window, people, fake, photos = open_tool(qapp, state, tmp_path, {"p0.jpg": [(BOX_A, 1, 0)]})
+    fid = face_ids(people, photos[0])[0]
+    view, session = window.content.photo_view, window.session
+    corner = view.widget_point(BOX_A[0], BOX_A[1])
+    for corrected, moves in ((0, True), (17, False)):
+        settings = lens.LensSettings(profile=profile(corrected=corrected))
+        session.set_lens(settings)
+        got = view.widget_point(BOX_A[0], BOX_A[1])
+        there = lens.from_source(BOX_A[0] * 400, BOX_A[1] * 300, (400, 300), settings, None) if moves else None
+        expected = view.widget_point(there[0] / 400, there[1] / 300, corrected=True) if moves else corner
+        assert abs(got.x() - expected.x()) < 0.01 and abs(got.y() - expected.y()) < 0.01
+        assert (abs(got.x() - corner.x()) + abs(got.y() - corner.y()) > 1) == moves
+        box = window.face_overlay.face_polygons()[fid].boundingRect()
+        assert abs(box.left() - got.x()) < 0.01 and abs(box.top() - got.y()) < 0.01
+
+
 def test_clicking_a_frame_opens_the_name_popup_and_enter_names_the_face(qapp, state, tmp_path):
     window, people, fake, photos = open_tool(qapp, state, tmp_path, {"p0.jpg": [(BOX_A, 1, 0), (BOX_B, 2, 0)]})
     fid = next(f.id for f in people.faces(photos[0]) if f.box == BOX_A)

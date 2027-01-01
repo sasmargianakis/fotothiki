@@ -1,7 +1,7 @@
 """Edit settings stored next to the photos. No Qt in this module.
 
 ``<photo folder>/.fotothiki/<photo file name>.json`` holds ``{"version": 1, "edits": {...}}``: the six
-Light sliders, the Effects sliders that are not 0, under ``"crop"`` the crop, straighten angle, turns and flip, and under ``"spots"`` the
+Light sliders, the Effects sliders that were moved, under ``"crop"`` the crop, straighten angle, turns and flip, and under ``"spots"`` the
 things removed from the photo (Remove, Heal, Clone). Next to ``"edits"`` the file may hold ``"faces"``:
 the faces a person named, refused or hid (see ``facetags``), and ``"tags"``: the free-text tags the user gave
 the photo, a list of strings in the order they were added (see ``tagnames``). Edits, faces and tags are each
@@ -27,6 +27,7 @@ from . import fsutil
 SIDECAR_DIR = legacy.SIDECAR_DIR
 VERSION = 1
 _OWNED = ("version", "edits", "faces", "tags")  # the keys this module writes; any other key is kept as it is
+_DEFAULT = EditSettings()
 _lock = threading.RLock()  # one read-change-write of a sidecar at a time (tags, faces and edits all save)
 saving = _lock  # the storage sync holds it for the moment it replaces a sidecar, so no save falls in between
 
@@ -67,10 +68,11 @@ def load_edits(photo: Path) -> EditSettings:
 
 
 def _stored(settings: EditSettings) -> dict:
-    """What is written for ``settings``. Effects at 0 are left out, so edits made before the Effects panel
-    existed keep their file and their thumbnail token, and an older copy of the app reads the file as it is.
+    """What is written for ``settings``. Effects at their defaults are left out, so edits made before the
+    Effects panel existed keep their file and their thumbnail token, and an older copy of the app reads the file as it is.
     The same goes for the lens correction while it is off and untouched, and for the colour grade and
-    the preset name while a photo has none."""
+    the preset name while a photo has none. A lens profile in use is written with its numbers (``lensprofile``), so
+    that a device without the RAW file draws the same picture."""
     data = settings.to_dict()
     if settings.lens.is_default():
         data.pop("lens", None)
@@ -79,7 +81,7 @@ def _stored(settings: EditSettings) -> dict:
     if not settings.preset:
         data.pop("preset", None)
     for field in EFFECT_FIELDS:
-        if not data.get(field):
+        if data[field] == getattr(_DEFAULT, field):
             data.pop(field, None)
     return data
 

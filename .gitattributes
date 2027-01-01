@@ -1,0 +1,2 @@
+# Lenses are found in it by byte position: git must not change its line ends.
+src/fotothiki/data/lensfun/index.jsonl -text

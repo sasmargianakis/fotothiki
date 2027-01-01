@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fotothiki"
-version = "2.5.1"
-description = "A Lightroom alternative for Linux and macOS: browse, edit, organise, back up, sync and share photos kept in plain folders"
+version = "2.6.0"
+description = "A free Lightroom alternative for Linux, macOS and Windows: edit RAW photos in plain folders, organise, back up, sync and share galleries"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE*"]
 authors = [{ name = "Stylianos Asmargianakis, Guru-host" }]
-keywords = ["photo", "raw", "photo-browser", "photo-editor", "pyside6", "qt"]
+keywords = ["photo", "raw", "raw-photo-editor", "photo-editor", "photo-management", "photography", "lightroom-alternative", "backup", "sync", "pyside6", "qt"]
 requires-python = ">=3.13"
 classifiers = [
     "Development Status :: 5 - Production/Stable",
@@ -18,9 +18,11 @@ classifiers = [
     "Intended Audience :: End Users/Desktop",
     "Operating System :: POSIX :: Linux",
     "Operating System :: MacOS :: MacOS X",
+    "Operating System :: Microsoft :: Windows",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Topic :: Multimedia :: Graphics :: Editors :: Raster-Based",
     "Topic :: Multimedia :: Graphics :: Viewers",
     "Topic :: Multimedia :: Graphics :: Graphics Conversion",
 ]
@@ -36,7 +38,10 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/sasmargianakis/fotothiki"
+Homepage = "https://fotothiki.com/"
+Download = "https://fotothiki.com/download/"
+Documentation = "https://fotothiki.com/docs/"
+Changelog = "https://github.com/sasmargianakis/fotothiki/blob/main/CHANGELOG.md"
 Source = "https://github.com/sasmargianakis/fotothiki"
 Issues = "https://github.com/sasmargianakis/fotothiki/issues"
 
@@ -56,4 +61,4 @@ pythonpath = ["src"]
 [tool.setuptools.package-data]
 # The face models are deliberately not package data: the wheel stays small and users run
 # `fotothiki --fetch-models` (core/models.py). The app bundles add them themselves (packaging/fotothiki.spec).
-"fotothiki.data" = ["*.json", "*.png"]
+"fotothiki.data" = ["*.json", "*.png", "lensfun/*"]

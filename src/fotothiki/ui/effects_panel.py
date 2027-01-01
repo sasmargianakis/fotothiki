@@ -1,10 +1,10 @@
-"""The Effects panel: Reset, the Look sliders (Texture, Dehaze, Vignette, Grain, Glow) and Denoise.
+"""The Effects panel: Reset, the Look sliders (Texture, Dehaze, Vignette, Grain, Glow) and Detail (Sharpen, Denoise).
 Talks to the edit session only; built like the Edit panel."""
 
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from .. import theme
 from ..core.develop import AMOUNT_MAX, AMOUNT_MIN, EditSettings
@@ -22,11 +22,13 @@ _SECTIONS = (
         ("grain", "Grain", 0, AMOUNT_MAX),
         ("glow", "Glow", 0, AMOUNT_MAX),
     )),
-    ("Noise reduction", (
+    ("Detail", (
+        ("sharpen", "Sharpen", 0, AMOUNT_MAX),
+        ("sharpen_protect", "Protect smooth areas", 0, AMOUNT_MAX),
         ("denoise", "Denoise", 0, AMOUNT_MAX),
     )),
 )
-_DENOISE_HINT = "Zoom to 100 % to judge the noise."
+_DETAIL_HINT = "Zoom to 100 % to judge sharpening and noise."
 
 
 class _Section(QWidget):
@@ -71,18 +73,33 @@ class EffectsPanel(QFrame):
         self.reset_button.setObjectName("resetButton")
         self.reset_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.reset_button.setFlat(True)
-        self.reset_button.setToolTip("Put every effect back to 0")
+        self.reset_button.setToolTip("Put every effect back to its starting value")
         self.reset_button.clicked.connect(session.reset_effects)
         header = QHBoxLayout()
-        header.setContentsMargins(0, 0, 0, 0)
         header.addWidget(title)
         header.addStretch(1)
         header.addWidget(self.reset_button)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(theme.EDIT_PAD, 20, theme.EDIT_PAD, 16)
+        # The sections scroll when the window is too low for them; the header stays.
+        self._content = transparent(QWidget())
+        layout = QVBoxLayout(self._content)
         layout.setSpacing(14)
-        layout.addLayout(header)
+        self._scroll = QScrollArea()
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll.setWidget(self._content)
+        self._scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        self._scroll.viewport().setAutoFillBackground(False)
+        self._content.setAutoFillBackground(False)
+        self._scroll.verticalScrollBar().rangeChanged.connect(self._fit_margins)
+        self._fit_margins()
+        header.setContentsMargins(theme.EDIT_PAD, 0, theme.EDIT_PAD, 0)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 20, 0, 16)
+        outer.setSpacing(14)
+        outer.addLayout(header)
+        outer.addWidget(self._scroll, 1)
 
         self._rows: dict[str, SliderRow] = {}
         self._sections: dict[str, _Section] = {}
@@ -93,12 +110,12 @@ class EffectsPanel(QFrame):
             body_layout.setContentsMargins(0, 0, 0, 0)
             body_layout.setSpacing(8)
             for field, label, lo, hi in rows:
-                row = SliderRow(field, label, lo, hi, 1)
+                row = SliderRow(field, label, lo, hi, 1, default=getattr(EditSettings(), field))
                 row.slider.valueChanged.connect(lambda v, r=row: self._session.update(**{r.field: v}))
                 body_layout.addWidget(row)
                 self._rows[field] = row
-            if title_text == "Noise reduction":
-                hint = QLabel(_DENOISE_HINT)
+            if title_text == "Detail":
+                hint = QLabel(_DETAIL_HINT)
                 hint.setWordWrap(True)
                 hint.setStyleSheet(f"color: {theme.TEXT_FAINT}; font-size: {theme.FONT_SMALL_PX}px;")
                 body_layout.addWidget(hint)
@@ -110,6 +127,12 @@ class EffectsPanel(QFrame):
 
         session.settingsChanged.connect(self._on_settings)
         self._on_settings(session.settings)
+
+    def _fit_margins(self, *_args) -> None:
+        """The sections keep the panel's side margin; a scroll bar, when shown, sits inside the right one."""
+        bar = self._scroll.verticalScrollBar()
+        right = theme.EDIT_PAD - (bar.sizeHint().width() if bar.maximum() > bar.minimum() else 0)
+        self._content.layout().setContentsMargins(theme.EDIT_PAD, 0, max(0, right), 0)
 
     @staticmethod
     def _hairline() -> QFrame:
@@ -123,8 +146,8 @@ class EffectsPanel(QFrame):
             row.set_value(getattr(settings, field))
         self.reset_button.setEnabled(not settings.effects_is_default())
         has_photo = self._session.photo is not None
-        for row in self._rows.values():
-            row.setEnabled(has_photo)
+        for field, row in self._rows.items():
+            row.setEnabled(has_photo and (field != "sharpen_protect" or settings.sharpen > 0))
 
     def row(self, field: str) -> SliderRow:
         return self._rows[field]

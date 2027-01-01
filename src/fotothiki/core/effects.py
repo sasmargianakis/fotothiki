@@ -1,4 +1,4 @@
-"""The Effects panel: Denoise, Dehaze, Texture, Glow, Vignette and Grain.
+"""The Effects panel: Denoise, Dehaze, Texture, Sharpen, Glow, Vignette and Grain.
 
 Pure numpy, no Qt. Effects work on the *finished* picture: the 8-bit sRGB output of the tone pipeline
 (``develop.render``), after the crop. So a vignette follows the crop, and everything that has a size
@@ -13,9 +13,11 @@ Order of operations (each one only runs when its slider is not 0)
     1. Denoise    self-guided filter on brightness (edges stay), a plain blur on colour noise
     2. Dehaze     dark-channel haze estimate, lifted (+) or added (-)
     3. Texture    detail between fine noise and larger shapes, boosted (+) or smoothed (-)
-    4. Glow       bright parts blurred and screened back on
-    5. Vignette   corners darker (-) or lighter (+), shaped like the cropped picture
-    6. Grain      monochrome film grain, fixed to the picture so it does not crawl when you zoom
+    4. Sharpen    the finest detail boosted, in brightness only; smooth areas are left alone (Protect smooth
+                  areas) and hard edges get steeper without a halo
+    5. Glow       bright parts blurred and screened back on
+    6. Vignette   corners darker (-) or lighter (+), shaped like the cropped picture
+    7. Grain      monochrome film grain, fixed to the picture so it does not crawl when you zoom
 """
 
 from __future__ import annotations
@@ -25,7 +27,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-FIELDS = ("texture", "dehaze", "vignette", "grain", "glow", "denoise")
+# the sliders that do something on their own; "sharpen_protect" only steers "sharpen"
+FIELDS = ("texture", "dehaze", "vignette", "grain", "glow", "sharpen", "denoise")
 SIGNED = ("texture", "dehaze", "vignette")      # -100..+100; the rest are 0..100
 
 _LUMA = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
@@ -50,6 +53,13 @@ _GRAIN_SIGMA = 0.075          # grain strength (sRGB units, standard deviation) 
 _DENOISE_RADIUS = 2.0         # source px
 _DENOISE_EPS = 0.055          # brightness steps below this many sRGB units count as noise, at 100
 _CHROMA_RADIUS = 4.0          # source px
+_SHARPEN_SIGMA = 1.0          # source px (standard deviation of the blur)
+_SHARPEN_GAIN = 2.5           # detail gain at 100
+_SHARPEN_WINDOW = 2.0         # source px: the area local contrast is judged over
+_SHARPEN_NOISE = 0.075        # local contrast (sRGB units) that counts as smooth at protection 100
+_SHARPEN_OVERSHOOT = 0.08     # how far fine detail may go past the brightness around it
+_SHARPEN_EDGE = 0.20          # brightness steps from about here count as hard edges: almost no overshoot
+_SHARPEN_NOTHING = 0.1        # below this blur (output px) there is nothing left to sharpen
 
 
 @dataclass(frozen=True)
@@ -83,6 +93,10 @@ def margin(settings, picture_long: float) -> int:
         reach = max(reach, 2 * round(_CHROMA_RADIUS) + 2)
     if settings.texture:
         reach = max(reach, 2 * round(max(1.0, _TEXTURE_RADIUS * picture_long)) + 2)
+    if settings.sharpen:  # works on what the two above made, so their reach adds up; even, as Denoise needs
+        own = max(len(_gaussian(_SHARPEN_SIGMA)) - 1, 2 * round(_SHARPEN_WINDOW))
+        reach = own + own % 2 + (2 * round(_CHROMA_RADIUS) + 2 if settings.denoise else 0) + (
+            2 * round(max(1.0, _TEXTURE_RADIUS * picture_long)) + 2 if settings.texture else 0)
     return reach
 
 
@@ -123,6 +137,41 @@ def _blur(img: np.ndarray, radius: float) -> np.ndarray:
     if r < 1:
         return img
     return _box(_box(img, r), r)
+
+
+def _gaussian(sigma: float) -> np.ndarray:
+    """One side of a Gaussian kernel, centre first. The discrete form, exact for a sigma below 1 px as well:
+    a view shrunk to a fraction is then blurred as a full-size picture shrunk afterwards would be."""
+    n = 64
+    kernel = np.fft.ifft(np.exp(sigma * sigma * (np.cos(2 * np.pi * np.arange(n) / n) - 1.0))).real
+    side = kernel[: max(1, math.ceil(3.0 * sigma)) + 1]
+    return side / (side[0] + 2.0 * side[1:].sum())
+
+
+def _convolve(img: np.ndarray, side: np.ndarray) -> np.ndarray:
+    """``img`` (2-D) blurred both ways with a symmetric kernel; past the borders the last value repeats."""
+    r = len(side) - 1
+    for axis in (0, 1):
+        a = np.moveaxis(img, axis, 0)
+        n = len(a)
+        padded = np.concatenate([np.repeat(a[:1], r, axis=0), a, np.repeat(a[-1:], r, axis=0)])
+        total = a * np.float32(side[0])
+        for k in range(1, r + 1):
+            total += np.float32(side[k]) * (padded[r - k:r - k + n] + padded[r + k:r + k + n])
+        img = np.moveaxis(total, 0, axis)
+    return img
+
+
+def _extreme(img: np.ndarray, r: int, pick) -> np.ndarray:
+    """The smallest or largest value (``pick``: np.minimum or np.maximum) within ``r`` px, in a square."""
+    for axis in (0, 1):
+        a = np.moveaxis(img, axis, 0)
+        out = a.copy()
+        for k in range(1, min(r, len(a) - 1) + 1):
+            pick(out[k:], a[:-k], out=out[k:])
+            pick(out[:-k], a[k:], out=out[:-k])
+        img = np.moveaxis(out, 0, axis)
+    return img
 
 
 def _grid_factor(picture_long: float) -> int:
@@ -286,6 +335,31 @@ def _texture(rgb: np.ndarray, amount: float, picture_long: float) -> np.ndarray:
     return rgb + (t * detail)[..., None]
 
 
+def _sharpen(rgb: np.ndarray, amount: float, protect: float, scale: float) -> np.ndarray:
+    """Unsharp mask on brightness: the same change on all three channels, so no colour fringes."""
+    sigma = _SHARPEN_SIGMA * scale
+    if sigma < _SHARPEN_NOTHING:
+        return rgb
+    y = _luma(rgb)
+    change = _SHARPEN_GAIN * amount / 100.0 * (y - _convolve(y, _gaussian(sigma)))
+    if protect:
+        # Contrast around each pixel: noise and soft gradients stay below the limit, detail is above it.
+        r = max(1, round(_SHARPEN_WINDOW * scale))
+        mean = _box(y, r)
+        var = np.maximum(_box(y * y, r) - mean * mean, 0.0)
+        var *= var
+        change *= var / (var + (_SHARPEN_NOISE * protect / 100.0) ** 4)
+    # Up to the darkest and brightest neighbour an edge only gets steeper. What goes past them would be a halo:
+    # it is compressed, hardly at all in fine texture and almost completely on a hard edge.
+    r = max(1, round(scale))
+    low, high = _extreme(y, r, np.minimum), _extreme(y, r, np.maximum)
+    limit = _SHARPEN_OVERSHOOT / (1.0 + ((high - low) / _SHARPEN_EDGE) ** 2)
+    new = y + change
+    inside = np.clip(new, low, high)
+    past = new - inside
+    return rgb + (inside + past / (1.0 + np.abs(past) / limit) - y)[..., None]
+
+
 def _glow(rgb: np.ndarray, amount: float, maps: _Maps, row0: int) -> np.ndarray:
     h, w = rgb.shape[:2]
     halo = _up(maps.halo, maps.f, h, w, row0)
@@ -354,6 +428,8 @@ def apply(rgb: np.ndarray, settings, frame: Frame, maps: _Maps | None = None, ro
         out = _dehaze(out, settings.dehaze, maps, row0)
     if settings.texture:
         out = _texture(out, settings.texture, long)
+    if settings.sharpen:
+        out = _sharpen(out, settings.sharpen, settings.sharpen_protect, scale)
     if settings.glow:
         out = _glow(out, settings.glow, maps, row0)
     if settings.vignette:

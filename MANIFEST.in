@@ -3,9 +3,10 @@
 # face models) stays out.
 include README.md LICENSE* pyproject.toml
 recursive-include src/fotothiki *.py *.json *.png
+include src/fotothiki/data/lensfun/*
 recursive-include tests *.py
 include packaging/entry.py packaging/fotothiki.spec packaging/icon.svg packaging/constraints.txt packaging/RELEASING.md
 recursive-include packaging/linux *.sh
 recursive-include packaging/macos *.sh
-include scripts/fetch_models.py
+include scripts/fetch_models.py scripts/build_lensfun_index.py
 prune src/fotothiki/data/models

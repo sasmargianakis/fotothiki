@@ -17,6 +17,7 @@ from fotothiki.core import lrpresets as lp
 from fotothiki.core.develop import EditSettings
 from fotothiki.core.sidecar import sidecar_path
 from fotothiki.editing import EditSession
+from fotothiki.core.grade import Grade
 from fotothiki.preset_library import PresetLibrary
 from fotothiki.ui import presets_dialogs as pd
 from fotothiki.ui.main_window import MainWindow
@@ -35,6 +36,7 @@ def env(qapp, state, tmp_path, config_dir):
     panel = PresetsPanel(session, library, state)
     panel.resize(theme.EDIT_PANEL_W, 700)
     yield panel, session, library, photos, files
+    panel.close()  # left open, it lies over the windows of later tests and takes their mouse moves
     session.shutdown()
     library.shutdown()
 
@@ -68,6 +70,7 @@ def test_empty_library_says_how_to_import(qapp, state, tmp_path):
     assert panel.empty.isVisibleTo(panel) and panel.empty.text() == EMPTY_TEXT and "Import" in EMPTY_TEXT
     assert not panel.list.isVisibleTo(panel)
     assert not panel.export_button.isEnabled()
+    panel.close()
     session.shutdown()
 
 
@@ -122,6 +125,23 @@ def test_remove_preset_takes_off_the_colour_and_the_name(env):
     assert session.settings.preset == "" and session.settings.grade.is_default()
     assert session.settings.exposure == exposure  # the sliders stay where they are
     assert not panel.current_row.isVisibleTo(panel) and panel.applied_entries() == []
+
+
+def test_remove_preset_keeps_a_white_balance_set_by_hand(env):
+    panel, session, library, *_ = env
+    warm = entry_named(entries(library), "Warm film")  # shifts the temperature by 8
+    panel.apply_entry(warm)
+    session.set_white_balance(temp=-60, tint=9)
+    panel.remove_button.click()
+    assert session.settings.preset == "" and session.settings.grade == Grade(temp=-60, tint=9)
+    panel.apply_entry(warm)  # sets the temperature again; the tint is still the user's
+    assert session.settings.grade.temp == 8
+    panel.remove_button.click()
+    assert session.settings.grade == Grade(tint=9)
+    panel.apply_entry(warm)
+    warm.path.unlink()  # whose shift it is cannot be told any more: it stays
+    panel.remove_button.click()
+    assert session.settings.preset == "" and session.settings.grade == Grade(temp=8, tint=9)
 
 
 def test_reset_takes_the_preset_off_too(env):

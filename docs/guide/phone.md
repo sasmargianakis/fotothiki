@@ -386,6 +386,9 @@ file it uses the editing preview made by a computer and says **RAW preview**. If
 Blacks. **Auto** sets them for the photo, and **Reset Light** puts them back to zero. Hold your finger on
 the photo to see it without edits.
 
+Under the Light sliders, **White balance** has [Temperature and Tint](edit.md#white-balance). **As shot** puts both back
+to zero. Picking a neutral is on the computer only.
+
 **Crop** opens the frame:
 
 - Drag a corner to resize the frame or its middle to move it.
@@ -407,7 +410,7 @@ without saving the edit or waiting for a sync. The copy is also saved in `Pictur
 **Done** saves the edit on the phone, then sends it with a new thumbnail and viewing copy. If it can't be
 sent, it waits under **Pending edits** in **Storage**. With editing on, press **Retry edit sync** there.
 
-The phone changes only Light and Crop. Edits made on a computer, such as Effects, Remove or lens
+The phone changes only Light, White balance and Crop. Edits made on a computer, such as Effects, Remove or lens
 correction, are kept.
 
 **When a computer changed the same photo first**, the phone doesn't overwrite it or merge the two. The

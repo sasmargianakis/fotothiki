@@ -76,9 +76,11 @@ cat > "$DESKTOP" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Fotothiki
-Comment=Browse folders of photos and make basic light edits
+Comment=Edit RAW photos, organise folders, back up and share galleries
 Exec=$BIN_DIR/fotothiki %f
 Icon=fotothiki
+GenericName=Photo editor
+Keywords=photo;RAW;photography;editor;Lightroom;backup;gallery;
 Terminal=false
 Categories=Graphics;Photography;
 MimeType=inode/directory;

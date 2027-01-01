@@ -1,8 +1,9 @@
 """The colour grade: white balance shift, tone curves, saturation, the colour mixer, black and white, split toning.
 
 Pure numpy, no Qt. This is the part of a look that the Light and Effects sliders cannot make; it is what an
-imported preset (see ``lrpresets``) carries besides those sliders. There is no panel for it: a photo gets a
-grade from a preset, keeps it in its sidecar, and ``develop.render`` applies it.
+imported preset (see ``lrpresets``) carries besides those sliders. The Edit panel's White balance section sets
+``temp`` and ``tint`` (by hand, or measured by ``neutral_shift``); the rest has no panel: a photo gets it from a
+preset. All of it is kept in the photo's sidecar, and ``develop.render`` applies it.
 
 Everything here works on one pixel at a time, so a view, a strip of an export and a thumbnail give the same
 colours. Order of operations (each one only runs when it is set)
@@ -30,6 +31,8 @@ MAX_CURVE_POINTS = 32
 _LUMA = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
 _CODES = 65536
 
+WB_LIMIT = 300             # temp and tint go this far either way: enough for a 3000 K lamp on a daylight photo
+_WB_WHITES = (100, 200)     # beyond a shift of this much burnt-out whites are kept white, fully from the second value
 _WB_TEMP_STOPS = 0.45      # red up and blue down by this many stops at +100
 _WB_TINT_STOPS = 0.30      # green down by this many stops at +100 (towards magenta)
 _REGION_STRENGTH = (0.10, 0.14, 0.14, 0.10)  # how far each region of the curve moves at +100, sRGB units
@@ -82,8 +85,8 @@ def curve_points(raw: object) -> tuple[tuple[int, int], ...]:
 
 @dataclass(frozen=True)
 class Grade:
-    temp: int = 0            # -100 cooler .. +100 warmer, on top of the photo's own white balance
-    tint: int = 0            # -100 green .. +100 magenta
+    temp: int = 0            # -WB_LIMIT cooler .. +WB_LIMIT warmer, on top of the photo's own white balance
+    tint: int = 0            # -WB_LIMIT green .. +WB_LIMIT magenta
     saturation: int = 0      # -100..+100
     vibrance: int = 0
     curve: tuple = ()        # point curves: ((x, y), ...) in 0..255; () is a straight line
@@ -120,7 +123,10 @@ class Grade:
 def clean(data: dict) -> dict:
     """The grade fields found in ``data``, each checked and clamped; fields that are not there are left out."""
     out: dict = {}
-    for key in ("temp", "tint", "saturation", "vibrance", "balance"):
+    for key in ("temp", "tint"):
+        if key in data:
+            out[key] = _int(data[key], -WB_LIMIT, WB_LIMIT)
+    for key in ("saturation", "vibrance", "balance"):
         if key in data:
             out[key] = _int(data[key], -100, 100)
     for key in ("curve", "curve_red", "curve_green", "curve_blue"):
@@ -164,6 +170,47 @@ def wb_gains(grade: Grade) -> tuple[float, float, float] | None:
     gains = np.array([2.0 ** (_WB_TEMP_STOPS * t), 2.0 ** (-_WB_TINT_STOPS * m), 2.0 ** (-_WB_TEMP_STOPS * t)])
     gains /= float(gains @ _LUMA)
     return float(gains[0]), float(gains[1]), float(gains[2])
+
+
+def keep_whites(rgb: np.ndarray, linear: np.ndarray, grade: Grade) -> np.ndarray:
+    """Burnt-out parts after a strong white balance shift. A channel at the sensor's limit was really brighter than
+    recorded, so its gain leaves too little of it: a lamp turns cyan. Such a channel is raised to the pixel's
+    brightest one. ``rgb`` is the shifted picture (0..1), ``linear`` the 16-bit data it came from. Shifts up to
+    100 pass untouched: they look as they did before the sliders went further."""
+    start, full = _WB_WHITES
+    amount = min(1.0, (max(abs(grade.temp), abs(grade.tint)) - start) / (full - start))
+    if amount <= 0:
+        return rgb
+    near = np.clip((np.arange(_CODES, dtype=np.float32) / (_CODES - 1) - 0.9) / 0.1, 0.0, 1.0)
+    near = (amount * near * near * (3.0 - 2.0 * near)).astype(np.float32)
+    return rgb + near[linear] * (rgb.max(axis=-1, keepdims=True) - rgb)
+
+
+PICK_PX = 5                # Pick a neutral averages a square of this many pixels
+_PICK_CLIPPED = 0.99       # a channel this bright has lost its true value, so the colour cannot be measured
+_PICK_DARK = 0.003         # below this brightness, or
+_PICK_DARK_CHANNEL = 0.001  # with a channel below this, noise and rounding decide the colour
+
+
+class UnusableSpot(ValueError):
+    """The spot cannot tell the colour of the light; the text says why, for the user."""
+
+
+def neutral_shift(linear: np.ndarray) -> tuple[int, int]:
+    """The (temp, tint) that make these pixels grey: ``wb_gains`` solved for equal red, green and blue. ``linear``
+    is a small area of linear 16-bit RGB, before any tone step. Raises ``UnusableSpot``."""
+    pixels = np.asarray(linear, dtype=np.float64).reshape(-1, 3) / (_CODES - 1)
+    if not len(pixels):
+        raise UnusableSpot("Nothing to measure here. Try another spot.")
+    if pixels.max() >= _PICK_CLIPPED:
+        raise UnusableSpot("Too bright to measure. Try a darker spot.")
+    mean = pixels.mean(axis=0)
+    if mean @ _LUMA < _PICK_DARK or mean.min() < _PICK_DARK_CHANNEL:
+        raise UnusableSpot("Too dark to measure. Try a lighter spot.")
+    r, g, b = mean
+    temp = 100.0 * np.log2(b / r) / (2.0 * _WB_TEMP_STOPS)
+    tint = 100.0 * np.log2(g / np.sqrt(r * b)) / _WB_TINT_STOPS
+    return _int(temp, -WB_LIMIT, WB_LIMIT), _int(tint, -WB_LIMIT, WB_LIMIT)
 
 
 # ---------------------------------------------------------------------------

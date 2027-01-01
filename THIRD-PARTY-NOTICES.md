@@ -40,7 +40,7 @@ Items marked "not verified" were not checked against the actual 2.0.0 artifact.
 
 | Component | Version | Licence (SPDX) | Copyright line | Licence text in `licenses/` | Upstream |
 |---|---|---|---|---|---|
-| Fotothiki (this project) | 2.5.1 | GPL-3.0-or-later | Copyright (C) 2026 Stylianos Asmargianakis, Guru-host | `LICENSE` (top level) | this repository |
+| Fotothiki (this project) | 2.6.0 | GPL-3.0-or-later | Copyright (C) 2026 Stylianos Asmargianakis, Guru-host | `LICENSE` (top level) | this repository |
 | PySide6-Essentials (Qt for Python) and shiboken6 | 6.12.1 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only (also offered commercially) | Copyright (C) The Qt Company Ltd. | `LGPL-3.0.txt`, `../LICENSE` (GPL-3.0) | https://code.qt.io/cgit/pyside/pyside-setup.git (tag v6.12.1) |
 | Qt (the shared libraries inside PySide6: Core, DBus, Gui, Network, OpenGL, OpenGLWidgets, Svg, Widgets, plus plugins) | 6.12.1 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only (also offered commercially) | Copyright (C) The Qt Company Ltd. and others | `LGPL-3.0.txt`, `../LICENSE` | https://download.qt.io/official_releases/qt/6.12/6.12.1/ |
 | numpy (with OpenBLAS, LAPACK, pocketfft, Highway, x86-simd-sort, SVML, libdivide and others) | 2.5.5 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | Copyright (c) 2005-2025, NumPy Developers; others in the files | `numpy/` (all of the wheel's licence files, same layout) | https://numpy.org |
@@ -153,6 +153,20 @@ in the working tree matched them when this list was written.
 The licence files are the ones in the same directories of the zoo at that commit (`LICENSE` of
 `models/face_detection_yunet/` and `models/face_recognition_sface/`). Face data computed with these models
 stays on the user's computer.
+
+## Lens profiles (Lensfun)
+
+Every desktop bundle and installer, the wheel, the sdist and the web app's image carry a compact index of the Lensfun
+database in `fotothiki/data/lensfun/`, with its own `README.md` (source, commit, what was changed) and licence text beside
+it. The Android app carries the code but not the index.
+
+| What | Version | Licence (SPDX) | Copyright line | Text | Upstream |
+|---|---|---|---|---|---|
+| `data/lensfun/index.jsonl`, adapted from Lensfun's database (`data/db`) by `scripts/build_lensfun_index.py` | commit `87f8212fb2378b23f40b02cb9c826894970ebb3a`, 2026-12-27 | CC-BY-SA-3.0 | the Lensfun contributors (the files name no others) | `CC-BY-SA-3.0.txt` | https://github.com/lensfun/lensfun |
+| The formulas in `core/lensfun.py`, written anew in Python after Lensfun's library (`libs/lensfun`) | the same commit | LGPL-3.0-only | Copyright (C) 2007 by Andrew Zabolotny, and the Lensfun contributors | `LGPL-3.0.txt` | the same |
+
+The index is data in a file of its own, read by the program: it stays under CC BY-SA 3.0, and Fotothiki's code stays under
+GPL-3.0-or-later. No code of Lensfun is linked or shipped.
 
 ## Gallery server container image
 
@@ -589,10 +603,10 @@ Fotothiki starts them as programs of their own. The installed folder holds `THIR
 | restic (`restic.exe`) | 0.20.0 | BSD-2-Clause | Copyright (c) 2014, Alexander Neumann and the restic authors | https://github.com/restic/restic/blob/v0.20.0/LICENSE | https://github.com/restic/restic/tree/v0.20.0 |
 | Unison (`unison.exe`) | 2.54.0 | GPL-3.0-or-later | Copyright Benjamin C. Pierce and the Unison authors | `unison-LICENSE.txt` in the installed folder | https://github.com/bcpierce00/unison/tree/v2.54.0 |
 
-## Android app (2.5.1)
+## Android app (2.6.0)
 
-The APK `Fotothiki-2.5.1-android-arm64.apk` is built with Chaquopy from `mobile/app/` and carries Fotothiki's
-own `core/` code, a Python runtime and the packages below. The versions are those the 2.5.1 release build
+The APK `Fotothiki-2.6.0-android-arm64.apk` is built with Chaquopy from `mobile/app/` and carries Fotothiki's
+own `core/` code, a Python runtime and the packages below. The versions are those the 2.6.0 release build
 installed (read from its package metadata). The licences are those the upstream projects state; the
 licence files inside the Android wheels were **not verified**, and the texts are those in `licenses/`
 where the same licence is already there, otherwise "see upstream". The app shows the components and the
@@ -601,7 +615,7 @@ this table).
 
 | Component | Version | Licence (SPDX) | Upstream |
 |---|---|---|---|
-| Fotothiki (`core/`, the storage sync manager, the phone's own code) | 2.5.1 | GPL-3.0-or-later | this repository |
+| Fotothiki (`core/`, the storage sync manager, the phone's own code) | 2.6.0 | GPL-3.0-or-later | this repository |
 | Chaquopy (Gradle plugin and runtime) | 17.2.0 | MIT | https://github.com/chaquo/chaquopy |
 | CPython runtime and standard library (with OpenSSL and SQLite as built by Chaquopy; versions not verified) | 3.13 | PSF-2.0; OpenSSL: Apache-2.0; SQLite: public domain | https://www.python.org |
 | numpy (the Android wheel from PyPI, with OpenBLAS 0.3.34, the GCC runtime library and LLVM libc++ inside) | 2.6.0 | BSD-3-Clause; OpenBLAS: BSD-3-Clause; GCC runtime library: GPL-3.0-or-later WITH GCC-exception-3.1; libc++: Apache-2.0 WITH LLVM-exception | https://numpy.org |
@@ -609,11 +623,12 @@ this table).
 | rawpy (our own Android build, `mobile/testbuild/wheels/build_rawpy.sh`) | 0.28.0 | MIT | https://github.com/letmaik/rawpy |
 | LibRaw (inside rawpy; with zlib from the NDK and libjpeg-turbo) | the one rawpy 0.28.0 carries; libjpeg-turbo 3.2.1 | LGPL-2.1 (chosen from "LGPL-2.1 or CDDL-1.0") | https://www.libraw.org |
 | `chaquopy_libffi` | 3.3 | MIT | https://github.com/libffi/libffi |
+| Lensfun's formulas in `core/lensfun.py` (not the database, see "Lens profiles") | see there | LGPL-3.0-only | https://github.com/lensfun/lensfun |
 | paramiko | 5.1.0 | LGPL-2.1-or-later | https://github.com/paramiko/paramiko |
 | cryptography (with OpenSSL and Rust crates compiled in) | 42.0.8 | Apache-2.0 OR BSD-3-Clause | https://github.com/pyca/cryptography |
 | bcrypt | 3.2.2 | Apache-2.0 | https://github.com/pyca/bcrypt |
 | PyNaCl (with libsodium compiled in) | 1.5.0 | Apache-2.0; libsodium: ISC | https://github.com/pyca/pynacl |
-| invoke | 3.0.3 | BSD-2-Clause | https://github.com/pyinvoke/invoke |
+| invoke | 3.0.4 | BSD-2-Clause | https://github.com/pyinvoke/invoke |
 | cffi | 1.17.1 | MIT | https://github.com/python-cffi/cffi |
 | pycparser | 3.12 | BSD-3-Clause | https://github.com/eliben/pycparser |
 | Kotlin standard library and the Android Gradle plugin's runtime parts | not verified | Apache-2.0 | https://kotlinlang.org, https://developer.android.com |

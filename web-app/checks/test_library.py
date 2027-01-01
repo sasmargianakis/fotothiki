@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from storagesync_devices import Device
 from test_storagesync_thumbs import jpeg
@@ -91,13 +93,42 @@ def test_save(pair):
     lib.refresh()
     state = editing.begin(lib, "A/x.jpg")
     state["light"][0] = 1.25
+    assert state["wb"] == [0, 0]
+    state["wb"] = [-280, 120]
     editing.save(lib, state)
     pc.sync()
     path = pc.root / "A/x.jpg"
-    assert sidecar.load_edits(path).exposure == 1.25
+    saved = sidecar.load_edits(path)
+    assert saved.exposure == 1.25 and (saved.grade.temp, saved.grade.tint) == (-280, 120)
     assert sidecar.load_tags(path) == ["Trip"]
     assert path.read_bytes() == jpeg()
     assert photo(lib, "A/x.jpg") and lib.image("A/x.jpg", "display")
+
+
+@pytest.mark.parametrize("made", ["profile", "from_lensfun"])
+def test_lens_profile_survives_a_save(pair, made):
+    import sys
+    from pathlib import Path
+
+    import editing
+    from fotothiki.core import sidecar
+    from fotothiki.core.lens import LensSettings
+    sys.path.insert(0, str(Path(__file__).parents[2] / "tests"))
+    import lens_support
+    lib, pc = pair
+    lens = LensSettings(profile=getattr(lens_support, made)(), fringes=False)
+    pc.sidecar("A/x.jpg", tags=["Trip"], edits={"lens": lens.to_dict()})
+    pc.sync()
+    lib.refresh()
+    state = editing.begin(lib, "A/x.jpg")
+    editor = editing.active(lib, state)
+    drawn = editor.render(json.dumps(state))
+    assert editor.current.lens == lens and drawn != editor.render(json.dumps(state), "before")
+    state["light"][0] = 1.25
+    editing.save(lib, state)
+    pc.sync()
+    saved = sidecar.load_edits(pc.root / "A/x.jpg")
+    assert saved.exposure == 1.25 and saved.lens == lens
 
 
 def test_stale(pair):

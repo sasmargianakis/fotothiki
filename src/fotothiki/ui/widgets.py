@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import (
     QFrame,
     QLabel,
@@ -295,13 +295,15 @@ _NUDGE_KEYS = (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down
 
 
 class ThinSlider(QWidget):
-    """A thin line with a hollow round handle. Click or drag to set; double-click resets."""
+    """A thin line with a hollow round handle. Click or drag to set; double-click resets. ``track`` colours the
+    line from left to right (evenly spaced colours); without it, and while disabled, it is plain."""
 
     valueChanged = Signal(int)
 
     def __init__(self, minimum: int, maximum: int, value: int, default: int | None = None,
-                 step: int = 1, parent: QWidget | None = None):
+                 step: int = 1, parent: QWidget | None = None, track: tuple[str, ...] = ()):
         super().__init__(parent)
+        self._track = track
         self._min = minimum
         self._max = maximum
         self._step = max(1, step)
@@ -373,7 +375,13 @@ class ThinSlider(QWidget):
         fraction = (self._value - self._min) / max(1, self._max - self._min)
         hx = m + fraction * span
         enabled = self.isEnabled()
-        p.setPen(QPen(QColor(theme.LINE_STRONG), 1.5))
+        line = QPen(QColor(theme.LINE_STRONG), 1.5)
+        if self._track and enabled:
+            colours = QLinearGradient(m, cy, self.width() - m, cy)
+            for i, colour in enumerate(self._track):
+                colours.setColorAt(i / max(1, len(self._track) - 1), QColor(colour))
+            line.setBrush(colours)
+        p.setPen(line)
         p.drawLine(QPointF(m, cy), QPointF(self.width() - m, cy))
         ring = theme.TEXT if self.hasFocus() else theme.TEXT_DIM
         p.setPen(QPen(QColor(ring if enabled else theme.TEXT_FAINT), 1.5))

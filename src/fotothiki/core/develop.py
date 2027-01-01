@@ -14,8 +14,8 @@ Order of operations
                          brightness gain steered by an edge-aware *local* luminance map, so
                          a dark cave lifts as a whole while the texture inside it keeps its
                          contrast and bright edges don't grow halos
-    7. Colour grade      only when a preset gave the photo one: curves, colour mixer, black and
-                         white, tints (core/grade.py); its white balance shift is a gain in step 1
+    7. Colour grade      only when the photo has one: curves, colour mixer, black and white, tints
+                         (core/grade.py); its white balance shift is a gain in step 1
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ from . import grade as grademod
 from .crop import CropSettings
 from .grade import Grade
 from .lens import LensSettings
+from .lensprofile import LensProfile
 from .retouch import Spot, spots_from
 
 EXPOSURE_MIN, EXPOSURE_MAX = -5.0, 5.0
@@ -71,11 +72,13 @@ class EditSettings:
     vignette: int = 0
     grain: int = 0
     glow: int = 0
+    sharpen: int = 0
+    sharpen_protect: int = 30  # Protect smooth areas: only read while ``sharpen`` is not 0
     denoise: int = 0
     crop: CropSettings = CropSettings()  # geometry: crop, straighten, turns, flip (see core/crop.py)
     spots: tuple[Spot, ...] = ()         # things removed from the photo, in order (see core/retouch.py)
-    lens: LensSettings = LensSettings()  # wide-angle distortion fix, on the decoded photo (see core/lens.py)
-    grade: Grade = Grade()               # colour: curves, colour mixer, black and white, tints (see core/grade.py)
+    lens: LensSettings = LensSettings()  # wide-angle fix or lens profile, on the decoded photo (see core/lens.py)
+    grade: Grade = Grade()               # colour: white balance, curves, colour mixer, black and white, tints (see core/grade.py)
     preset: str = ""                     # the name of the preset the look came from, to show it (see core/lrpresets.py)
 
     def is_default(self) -> bool:
@@ -86,8 +89,8 @@ class EditSettings:
         return all(getattr(self, f) == getattr(_DEFAULT, f) for f in TONE_FIELDS)
 
     def effects_is_default(self) -> bool:
-        """True when the Effects sliders are all at 0."""
-        return all(getattr(self, f) == 0 for f in EFFECT_FIELDS)
+        """True when the Effects sliders are all where they start."""
+        return all(getattr(self, f) == getattr(_DEFAULT, f) for f in EFFECT_FIELDS)
 
     def lens_is_default(self) -> bool:
         """True when the lens correction is off and untouched."""
@@ -105,15 +108,16 @@ class EditSettings:
         """These settings with the Effects sliders of ``other``; the rest stays."""
         return replace(self, **{f: getattr(other, f) for f in EFFECT_FIELDS})
 
-    def with_look(self, other: "EditSettings") -> "EditSettings":
+    def with_look(self, other: "EditSettings", profile: LensProfile | None = None) -> "EditSettings":
         """The Light and Effects sliders, the lens correction and the colour grade of ``other`` (what Copy /
         Paste edit settings carries: the lens fix belongs to the camera, so it suits a whole batch of shots);
-        the crop and the spots stay, since they belong to this photo."""
-        return replace(self.with_tone(other).with_effects(other).with_lens(other),
+        the crop and the spots stay, since they belong to this photo. ``profile`` is this photo's own lens
+        profile: the numbers of ``other`` are never taken, so without one a profile is left off."""
+        return replace(self.with_tone(other).with_effects(other), lens=other.lens.for_photo(profile),
                        grade=other.grade, preset=other.preset)
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        return {**asdict(self), "lens": self.lens.to_dict()}
 
     @classmethod
     def from_dict(cls, data: dict) -> "EditSettings":
@@ -126,8 +130,8 @@ class EditSettings:
                 return default
             return value if np.isfinite(value) else default
 
-        def amount(key: str, lo: int = AMOUNT_MIN) -> int:
-            return int(round(min(AMOUNT_MAX, max(lo, number(key, 0)))))
+        def amount(key: str, lo: int = AMOUNT_MIN, default: int = 0) -> int:
+            return int(round(min(AMOUNT_MAX, max(lo, number(key, default)))))
 
         return cls(
             exposure=round(min(EXPOSURE_MAX, max(EXPOSURE_MIN, number("exposure", 0.0))), 2),
@@ -141,6 +145,8 @@ class EditSettings:
             vignette=amount("vignette"),
             grain=amount("grain", 0),
             glow=amount("glow", 0),
+            sharpen=amount("sharpen", 0),
+            sharpen_protect=amount("sharpen_protect", 0, _DEFAULT.sharpen_protect),
             denoise=amount("denoise", 0),
             crop=CropSettings.from_dict(data.get("crop")),
             spots=spots_from(data.get("spots")),
@@ -161,7 +167,7 @@ def preset_name(value: object) -> str:
 
 
 TONE_FIELDS = ("exposure", "contrast", "highlights", "shadows", "whites", "blacks")
-EFFECT_FIELDS = ("texture", "dehaze", "vignette", "grain", "glow", "denoise")
+EFFECT_FIELDS = ("texture", "dehaze", "vignette", "grain", "glow", "sharpen", "sharpen_protect", "denoise")
 _DEFAULT = EditSettings()
 
 
@@ -317,6 +323,7 @@ def render(
         codes = np.arange(_CODES, dtype=np.float64)
         rgb = np.stack([lut[np.minimum(codes * g + 0.5, _CODES - 1).astype(np.intp)][linear[..., c]]
                         for c, g in enumerate(gains)], axis=-1)
+        rgb = grademod.keep_whites(rgb, linear, settings.grade)
     if settings.shadows or settings.highlights:
         if local is None:
             raise ValueError("Shadows/Highlights need the local luminance map")

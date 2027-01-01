@@ -149,7 +149,7 @@ GitHub release (the repository at `https://github.com/sasmargianakis/fotothiki`)
 git push origin main v<version>
 gh release create v<version> --repo sasmargianakis/fotothiki --title "Fotothiki <version>" --notes-file NOTES.md \
     dist/Fotothiki-<version>-x86_64.AppImage dist/Fotothiki-<version>-macOS-arm64.zip \
-    dist/Fotothiki-<version>-windows-x64-setup.exe \
+    dist/Fotothiki-<version>-windows-x64-setup.exe dist/Fotothiki-<version>-android-arm64.apk \
     dist/fotothiki-<version>-py3-none-any.whl dist/fotothiki-<version>.tar.gz dist/SHA256SUMS
 ```
 
@@ -158,7 +158,13 @@ gh release create v<version> --repo sasmargianakis/fotothiki --title "Fotothiki 
 - On a clean machine: `pipx install ./fotothiki-<version>-py3-none-any.whl` (the file from the release), `fotothiki --version`, `fotothiki --fetch-models`.
 - Install the AppImage on the Debian PC and the app on the Mac from the downloaded files and open a
   small test folder.
-- Record the release in `CHANGELOG.md`.
+- Install the APK from the release on an Android phone, over the previous version, and open the library.
+- The website, [fotothiki.com](https://fotothiki.com/) (its own repository): put the version, the date, the file names and
+  the sizes in `data/release.yaml`. Then run `scripts/check-release.py` there, which compares that file with the
+  published release, and `scripts/check-docs.py`, which lists the guides that differ from `docs/` here. Titles,
+  download links, structured data and `llms.txt` follow from `data/release.yaml`.
+- Record the release in `CHANGELOG.md` before the build: the version list in the Linux app description
+  (`packaging/linux/make_metainfo.py`) is made from it.
 
 ## Building the Linux AppImage by hand
 

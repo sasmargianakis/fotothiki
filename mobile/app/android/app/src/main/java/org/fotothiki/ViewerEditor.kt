@@ -2,6 +2,7 @@ package org.fotothiki
 
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.view.Gravity
 import android.view.MotionEvent
 import android.widget.*
 import com.chaquo.python.PyObject
@@ -97,6 +98,29 @@ internal class PhotoEditor(val host: MainActivity, val path: String, val resume:
             bars.add(bar)
             bar.listen { update(i,it); render(image,"light") }
         }
+        val balance = state.getJSONArray("wb")
+        val limit = state.getInt("wb_limit")
+        val heading = panel(body,true)
+        hint("White balance",heading)
+        val asShot = label("As shot",heading).apply { gravity = Gravity.END; setPadding(0,dp(10),0,dp(10)) }
+        val shifts = listOf("Temperature","Tint").mapIndexed { i,name ->
+            val text = label(name,size=13)
+            val bar = SeekBar(host)
+            bar.contentDescription = name
+            bar.max = 2*limit
+            place(bar,body,dp(36),0)
+            fun show() {
+                text.text = name+"    "+String.format(Locale.US,"%+d",balance.getInt(i))
+                val moved = (0..1).any { balance.getInt(it) != 0 }
+                asShot.isEnabled = moved
+                asShot.alpha = if (moved) 1f else .4f
+            }
+            fun set(value: Int) { balance.put(i,value); bar.progress = value+limit; show() }
+            bar.listen { balance.put(i,it-limit); show(); render(image,"light") }
+            ::set
+        }
+        shifts.forEachIndexed { i,set -> set(balance.getInt(i)) }
+        asShot.setOnClickListener { shifts.forEach { it(0) }; render(image,"light") }
         display(light)
         image.setOnTouchListener { _,event ->
             when (event.actionMasked) {

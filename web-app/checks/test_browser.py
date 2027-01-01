@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from threading import Thread
 from functools import lru_cache
@@ -54,6 +55,18 @@ def test_browser(client, pair, tmp_path, monkeypatch):
                     page.wait_for_selector(".editor img[src]")
                     page.locator(".editor img").evaluate("img=>img.decode()")
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                    as_shot = page.get_by_role("button", name="As shot", exact=True)
+                    assert as_shot.is_disabled()
+                    with page.expect_response("**/edit/render") as rendered:
+                        page.get_by_label("Temperature").fill("-280")
+                    assert rendered.value.request.post_data_json["wb"] == [-280, 0]
+                    assert page.get_by_text("Temperature  -280").count() == 1
+                    if shots := os.environ.get("SCREENS"):
+                        as_shot.scroll_into_view_if_needed()
+                        page.wait_for_timeout(600)
+                        page.screenshot(path=f"{shots}/web-{width}.png")
+                    as_shot.click()
+                    assert as_shot.is_disabled() and page.get_by_label("Temperature").input_value() == "0"
                     with page.expect_response("**/edit/geometry") as geometry:
                         click("↷ 90°")
                     assert geometry.value.json()["crop"]["turns"] in (1, 3)

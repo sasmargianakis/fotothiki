@@ -17,6 +17,14 @@ from fotothiki.ui.main_window import MainWindow
 NOW = datetime(2026, 12, 2, 22, 0)
 
 
+class ClockAtNow(datetime):
+    """``datetime`` with the clock stopped at NOW, for texts that name a day by how long ago it was."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return NOW
+
+
 def entry(path="/p/a", available=True, last="", files=0, size=0, excluded=0, external=False):
     ref = FolderRef(Path(path), "U1" if external else "", "DRIVE" if external else "", "Archive" if external else "")
     return FolderEntry(ref, Path(path) if available else None, available, FolderStats(last, files, size, "x"), excluded)
@@ -264,6 +272,7 @@ def test_connected_page_and_start_button(stub_connected, make_page, tmp_path, mo
 
 
 def test_included_rows_and_the_unavailable_one(stub_connected, make_page, tmp_path, monkeypatch):
+    monkeypatch.setattr(fmt, "datetime", ClockAtNow)
     m = stub_connected()
     history_calls(m, monkeypatch)
     photos = make_photos(tmp_path / "photos")

@@ -1,7 +1,9 @@
 import io
 import json
+from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 import pytest
 from dng_support import scene, write_linear_dng
 from PIL import Image
@@ -248,6 +250,135 @@ def test_phone_derivatives(editor_library, path):
     else:
         expected = derivatives.generate(pc.root / path, editor.photo.fingerprint, settings)
         assert list(expected.values()) == [(folder / k).read_bytes() for k in ("thumb", "display")]
+    s.close()
+
+
+def on_storage(store, name="x.jpg"):
+    return json.loads(store.snapshot()[f".fotothiki/{name}.json"])["edits"]
+
+
+def test_white_balance_keeps_every_other_grade_field(editor_library):
+    """Both when the edit is saved on the phone and when it is published."""
+    from fotothiki.core.develop import EditSettings
+    from fotothiki.core.grade import Grade
+
+    start, store, pc = editor_library
+    grade = dict(Grade(temp=20, tint=4, curve=((0, 12), (255, 250)), hue=(1, 2, 3, 4, 5, 6, 7, 8), shadow_hue=40,
+                       shadow_sat=10, balance=-5).to_dict(), from_a_newer_version=[1, 2])
+    pc.sidecar("x.jpg", tags=["sky"], edits={"contrast": 20, "preset": "Film", "grade": grade})
+    pc.sync()
+    s = start()
+    s.editing(True)
+    editor = s.editor("x.jpg")
+    state = json.loads(editor.initial())
+    assert state["wb"] == [20, 4]
+    unmoved = editor.render(json.dumps(state))
+    state["wb"] = [-35, 4]
+    assert editor.render(json.dumps(state)) != unmoved
+    editor.save(json.dumps(state))
+    expected = json.loads(json.dumps(dict(grade, temp=-35)))
+    assert json.loads(s.drafts.get(s.photos["x.jpg"])[0])["edits"]["grade"] == expected
+    assert json.loads(s.editor("x.jpg").initial())["wb"] == [-35, 4]  # opened again before it is sent
+    assert s.sync_edits() == 0
+    assert on_storage(store)["grade"] == expected and on_storage(store)["preset"] == "Film"
+    pc.sync()
+    assert sidecar.load_edits(pc.root / "x.jpg") == EditSettings.from_dict(
+        {"contrast": 20, "preset": "Film", "grade": expected})
+    s.close()
+
+
+def test_sharpening_shows_and_survives_a_save(editor_library):
+    start, store, pc = editor_library
+    data = io.BytesIO()
+    Image.effect_noise((1200, 800), 60).convert("RGB").save(data, "JPEG", quality=95)
+    pc.write("x.jpg", data.getvalue())
+    pc.sidecar("x.jpg", tags=["sky"], edits={"contrast": 20, "sharpen": 90, "sharpen_protect": 0})
+    pc.sync()
+    s = start()
+    s.editing(True)
+    editor = s.editor("x.jpg")
+    state = json.loads(editor.initial())
+    sharp = editor.render(json.dumps(state), "share")
+    editor.current = replace(editor.current, sharpen=0)
+    assert editor.render(json.dumps(state), "share") != sharp
+    editor = s.editor("x.jpg")
+    state["light"][0] = 0.5
+    editor.save(json.dumps(state))
+    assert s.sync_edits() == 0
+    assert (on_storage(store)["sharpen"], on_storage(store)["sharpen_protect"]) == (90, 0)
+    pc.sync()
+    saved = sidecar.load_edits(pc.root / "x.jpg")
+    assert (saved.exposure, saved.contrast, saved.sharpen, saved.sharpen_protect) == (0.5, 20, 90, 0)
+    s.close()
+
+
+@pytest.mark.parametrize("made", ["profile", "from_lensfun"])
+def test_lens_profile_from_the_desktop_shows_and_survives_a_save(editor_library, made):
+    """The phone has the RAW's preview without its tags: it draws with the numbers saved in the settings file."""
+    import lens_support
+
+    from fotothiki.core import export
+    from fotothiki.core.lens import LensSettings
+
+    start, store, pc = editor_library
+    lens = LensSettings(profile=getattr(lens_support, made)(), fringes=False)
+    pc.sidecar("y.dng", tags=["sky"], edits={"lens": lens.to_dict()})
+    pc.sync()
+    s = start()
+    s.editing(True)
+    editor = s.editor("y.dng")
+    assert editor.raw_preview and editor.current.lens == lens
+    state = json.loads(editor.initial())
+    state["light"][0] = 0.5
+    drawn = np.asarray(Image.open(io.BytesIO(editor.render(json.dumps(state), "share"))), dtype=int)
+    desktop = export.render_photo(pc.root / "y.dng", editor.settings(json.dumps(state)))
+    assert desktop.size == (640, 480) and np.abs(drawn - np.asarray(desktop, dtype=int)).mean() < 3
+    editor.current = replace(editor.current, lens=LensSettings())
+    plain = np.asarray(Image.open(io.BytesIO(editor.render(json.dumps(state), "share"))), dtype=int)
+    assert np.abs(drawn - plain).mean() > 5
+    editor = s.editor("y.dng")
+    editor.save(json.dumps(state))
+    assert s.sync_edits() == 0
+    assert on_storage(store, "y.dng")["lens"] == lens.to_dict()
+    pc.sync()
+    saved = sidecar.load_edits(pc.root / "y.dng")
+    assert saved.exposure == 0.5 and saved.lens == lens
+    s.close()
+
+
+def test_untouched_white_balance_adds_nothing_and_as_shot_removes_it(editor_library):
+    start, store, pc = editor_library
+    s = start()
+    s.editing(True)
+    for shift, stored in (([0, 0], None), ([12, 0], {"temp": 12}), ([0, 0], None)):
+        s.browse("")
+        editor = s.editor("x.jpg")
+        state = json.loads(editor.initial())
+        state["wb"] = shift
+        editor.save(json.dumps(state))
+        assert s.sync_edits() == 0
+        assert on_storage(store).get("grade") == stored
+    pc.sync()
+    assert sidecar.load_edits(pc.root / "x.jpg").grade.is_default()
+    s.close()
+
+
+def test_the_phone_shows_the_desktops_colours(editor_library):
+    import numpy as np
+    from fotothiki.core import thumbnails
+
+    start, _, pc = editor_library
+    s = start()
+    s.editing(True)
+    editor = s.editor("x.jpg")
+    state = json.loads(editor.initial())
+    assert state["wb_limit"] == 300
+    state["wb"] = [-280, 120]
+    editor.save(json.dumps(state))
+    data, folder = s.drafts.get(s.photos["x.jpg"])
+    desktop = np.asarray(thumbnails.render_thumbnail(pc.root / "x.jpg", thumbnails.settings_from(data)).resize((60, 40)))
+    phone = np.asarray(Image.open(folder / "thumb").convert("RGB").resize((60, 40)))
+    assert np.abs(desktop.astype(int) - phone.astype(int)).mean() < 2
     s.close()
 
 

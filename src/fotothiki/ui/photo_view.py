@@ -19,6 +19,10 @@ Crop
     turned photo is shown instead, tilted by the straighten angle at paint time, with the crop frame
     drawn upright over it; dragging the frame changes the session's crop and needs no new render.
 
+Pick a neutral
+    While the session is ``picking``, a magnified circle follows the pointer and a bar with Cancel shows. A
+    click hands the session the decoded pixels under it, as they are before the tone steps.
+
 Remove
     Spots (``core.retouch``) are applied to the decoded pixels before anything else, on a working
     copy kept per photo. While the Remove tool is open the picture is shown as usual (cropped, at
@@ -40,12 +44,13 @@ from PySide6.QtGui import (
     QColor, QFont, QImage, QKeySequence, QPainter, QPainterPath, QPainterPathStroker, QPen, QPolygonF,
     QShortcut, QTransform,
 )
-from PySide6.QtWidgets import QApplication, QLineEdit, QWidget
+from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QWidget
 
 from .. import theme
 from ..catalog import PhotoCatalog
 from ..core import crop as cropmod
 from ..core import develop, effects, retouch
+from ..core import grade as grademod
 from ..core import lens as lensmod
 from ..core import zoom as zoommod
 from ..core.crop import CropSettings
@@ -55,8 +60,10 @@ from ..core.lens import LensSettings
 from ..editing import EditSession
 from ..state import AppState
 from .photo_grid import ThumbnailLoader
+from .widgets import float_bar_stylesheet
 
 LRU_SIZE = 3
+PICK_TEXT = "Click something that should be grey or white"
 _CROP_CURSORS = {
     "tl": Qt.CursorShape.SizeFDiagCursor, "br": Qt.CursorShape.SizeFDiagCursor,
     "tr": Qt.CursorShape.SizeBDiagCursor, "bl": Qt.CursorShape.SizeBDiagCursor,
@@ -322,6 +329,44 @@ class _RenderTask(QRunnable):
 # ---------------------------------------------------------------------------
 # The widget
 # ---------------------------------------------------------------------------
+class _PickBar(QFrame):
+    """What to click while a neutral is picked, or why the last click could not be used, with Cancel."""
+
+    entered = Signal()
+
+    def __init__(self, view: QWidget, cancel):
+        super().__init__(view)
+        self.setObjectName("pickBar")
+        self.setStyleSheet(float_bar_stylesheet("pickBar"))
+        self.setAttribute(Qt.WidgetAttribute.WA_NoMousePropagation)  # a click beside Cancel picks nothing
+        self.setCursor(Qt.CursorShape.ArrowCursor)  # not the photo's hidden one
+        self.message = QLabel(PICK_TEXT)
+        self.cancel_button = QPushButton("Cancel")
+        self.cancel_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.cancel_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.cancel_button.clicked.connect(cancel)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(16, 0, 10, 0)
+        layout.setSpacing(12)
+        layout.addWidget(self.message)
+        layout.addWidget(self.cancel_button)
+        self.setFixedHeight(theme.FLOAT_BAR_H)
+        self.hide()
+
+    def say(self, text: str) -> None:
+        self.message.setText(text)
+        self.place()
+
+    def place(self) -> None:
+        self.adjustSize()
+        view = self.parentWidget()
+        self.move((view.width() - self.width()) // 2, view.height() - self.height() - theme.PICK_BAR_GAP)
+
+    def enterEvent(self, event) -> None:
+        self.entered.emit()
+        super().enterEvent(event)
+
+
 class PhotoView(QWidget):
     rendered = Signal()  # a new picture was applied (after every render)
 
@@ -358,7 +403,7 @@ class PhotoView(QWidget):
         self._drag_center = QPointF()
         self._held_before = False
         self._crop_drag: tuple | None = None     # (handle, press point, crop at the press, ratio, px scale)
-        self._hover: QPointF | None = None       # the pointer, while it is over the view (Remove tool)
+        self._hover: QPointF | None = None       # the pointer, while it is over the view (Remove tool, picking)
         self._stroke: list[tuple[float, float]] | None = None  # being painted, in photo px
         self._spot_drag: tuple | None = None     # ("spot" | "source", index, press in photo px, spot then)
         self._guides: tuple = ()                 # measured lines (fractions of the oriented photo) shown after Auto
@@ -374,6 +419,8 @@ class PhotoView(QWidget):
         self._guide_fade.valueChanged.connect(self._on_guide_alpha)
         self._guide_fade.finished.connect(self.clear_guides)
         self._space = False                      # Space is held: a drag moves the picture instead
+        self._pick_bar = _PickBar(self, lambda: session.set_picking(False))
+        self._pick_bar.entered.connect(self._forget_hover)
         self.render_count = 0
         self.last_render_ms = 0.0
 
@@ -421,6 +468,8 @@ class PhotoView(QWidget):
         session.previewChanged.connect(self._schedule)
         session.retouchChanged.connect(self.update)
         session.straightenMeasured.connect(self._on_measured)
+        session.pickingChanged.connect(self._on_picking)
+        session.pickRefused.connect(self._pick_bar.say)
         loader.loaded.connect(self._on_thumbnail)
         # "Hold \ for the unedited photo" must work wherever the keyboard focus is (a slider, say),
         # so the key is caught for the whole application while a photo is shown.
@@ -830,6 +879,7 @@ class PhotoView(QWidget):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        self._pick_bar.place()
         self._schedule()
 
     # ---- painting ----------------------------------------------------------------------------
@@ -890,6 +940,8 @@ class PhotoView(QWidget):
         painter.drawImage(target, self._image)
         if self._state.remove_mode:
             self._paint_spots(painter, self._picture_rect())
+        if self._session.picking:
+            self._paint_loupe(painter, target)
         return True
 
     def _paint_stale(self, painter: QPainter) -> None:
@@ -898,6 +950,77 @@ class PhotoView(QWidget):
         iw, ih = self._image.width(), self._image.height()
         k = min(self.width() / iw, self.height() / ih, 1 / dpr)
         painter.drawImage(QRectF((self.width() - iw * k) / 2, (self.height() - ih * k) / 2, iw * k, ih * k), self._image)
+
+    # ---- Pick a neutral ----------------------------------------------------------------------
+    def _on_picking(self, on: bool) -> None:
+        self._pick_bar.say(PICK_TEXT)
+        self._pick_bar.setVisible(on)
+        self._pick_bar.raise_()
+        self._forget_hover()
+        self._update_cursor()
+
+    def _forget_hover(self) -> None:
+        self._hover = None
+        self.update()
+
+    def _on_picture(self, point: QPointF) -> bool:
+        picture = self._picture_rect()
+        return picture is not None and picture.contains(point)
+
+    def _shown_source(self, entry: _Entry) -> Source:
+        """The decode the picture on screen was made from."""
+        geometry = self._image_geometry
+        zoomed = geometry is not None and geometry.kind == "full" and entry.full is not None
+        return entry.full if zoomed else (entry.half or entry.full)
+
+    def _pixels_under(self, point: QPointF) -> np.ndarray | None:
+        """The decoded linear pixels around a widget point, lens-corrected and with the spots removed; None beside
+        the picture."""
+        entry, info, at = self._entries.get(self._path), self._photo_transform(), self.photo_point(point)
+        if entry is None or info is None or at is None or not self._on_picture(point):
+            return None
+        shown = self._effective_settings()
+        with self._cache.lock:  # the render task fills the same caches
+            linear = entry.pixels(self._shown_source(entry), shown.spots, shown.lens)
+            (h, w), (iw, ih) = linear.shape[:2], info[1]
+            x = min(w - 1, max(0, int(at[0] * w / iw)))
+            y = min(h - 1, max(0, int(at[1] * h / ih)))
+            r = grademod.PICK_PX // 2
+            return linear[max(0, y - r): y + r + 1, max(0, x - r): x + r + 1].copy()
+
+    def _pick(self, point: QPointF) -> None:
+        pixels = self._pixels_under(point)
+        if pixels is not None:
+            self._session.pick_neutral(pixels)
+
+    def _paint_loupe(self, painter: QPainter, target: QRectF) -> None:
+        """The photo under the pointer, magnified in a circle, with a square around the pixels a click measures.
+        ``target`` is where the whole rendered picture is drawn."""
+        at = self._hover
+        if at is None or self._dragging or not self._on_picture(at):
+            return
+        radius = theme.PICK_RADIUS
+        circle = QPainterPath()
+        circle.addEllipse(at, radius, radius)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.save()
+        painter.setClipPath(circle)
+        painter.fillPath(circle, QColor(theme.BG_PHOTO))
+        painter.translate(at)
+        painter.scale(theme.PICK_ZOOM, theme.PICK_ZOOM)
+        painter.translate(-at)
+        painter.drawImage(target, self._image)
+        painter.restore()
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(theme.PICK_LINE), theme.PICK_LINE_W))
+        painter.drawPath(circle)
+        source = self._shown_source(self._entries[self._path])
+        side = grademod.PICK_PX * source.full_size[0] / source.linear.shape[1] * self._scale(self._dims()) / self._dpr()
+        side = min(theme.PICK_SQUARE_MAX, max(theme.PICK_SQUARE, side * theme.PICK_ZOOM))
+        painter.setPen(QPen(QColor(theme.PICK_LINE), 1))
+        painter.drawRect(QRectF(at.x() - side / 2, at.y() - side / 2, side, side))
+        painter.restore()
 
     # ---- spots (the Remove tool) --------------------------------------------------------------
     def _photo_transform(self) -> tuple[QTransform, tuple[int, int]] | None:
@@ -940,11 +1063,12 @@ class PhotoView(QWidget):
         return mapped.x(), mapped.y()
 
     def _lens_now(self) -> tuple[LensSettings, tuple[int, int], float | None] | None:
-        """(lens settings, decoded size, focal length) while the lens correction is on screen, else None."""
+        """(lens settings, decoded size, focal length) while a lens correction that moves the faces is on screen, else
+        None (see ``LensSettings.moves_faces``)."""
         entry = self._entries.get(self._path) if self._path is not None else None
         dims = entry.dims() if entry is not None else None
         lens = self._session.settings.lens
-        if dims is None or self._session.photo != self._path or self._state.show_before or not lens.active():
+        if dims is None or self._session.photo != self._path or self._state.show_before or not lens.moves_faces():
             return None
         return lens, dims, entry.focal35()
 
@@ -1389,6 +1513,9 @@ class PhotoView(QWidget):
         if self._state.remove_mode and not (self._space or self._dragging):
             self.setCursor(Qt.CursorShape.CrossCursor)
             return
+        if self._session.picking and not self._dragging and self._hover is not None and self._on_picture(self._hover):
+            self.setCursor(Qt.CursorShape.BlankCursor)  # the circle stands in for it
+            return
         if self._pannable():
             self.setCursor(Qt.CursorShape.ClosedHandCursor if self._dragging else Qt.CursorShape.OpenHandCursor)
         else:
@@ -1444,6 +1571,10 @@ class PhotoView(QWidget):
                 self._continue_remove(event.position())
                 return
             self.update()  # the brush follows the pointer
+        elif self._session.picking:
+            self._hover = event.position()
+            self._update_cursor()
+            self.update()  # so does the circle
         if self._press is None:
             return
         delta = event.position() - self._press
@@ -1483,6 +1614,9 @@ class PhotoView(QWidget):
         self._update_cursor()
         if was_drag or self._path is None or self._error is not None or self._state.remove_mode:
             return  # in the Remove tool a click paints; the zoom is changed in the bottom bar
+        if self._session.picking:
+            self._pick(event.position())
+            return
         self._toggle_zoom(event.position())
 
     def enterEvent(self, event) -> None:
@@ -1578,9 +1712,11 @@ class PhotoView(QWidget):
             self._state.show_grid()
 
     def _escape(self) -> None:
-        """Escape leaves full view or closes the crop tool or the Remove tool first, and leaves single view
-        otherwise."""
-        if self._state.full_view:
+        """Escape stops picking a neutral, leaves full view or closes the crop tool or the Remove tool first, and
+        leaves single view otherwise."""
+        if self._session.picking:
+            self._session.set_picking(False)
+        elif self._state.full_view:
             if not self._text_field_focused():
                 self._state.set_full_view(False)
         elif self._state.crop_mode or self._state.remove_mode or self._state.people_mode:

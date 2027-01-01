@@ -67,6 +67,7 @@ It holds:
 | `shared_galleries.json` | The galleries you made: title, link, which photo became which uploaded name |
 | `export_presets.json` | Your export size presets |
 | `develop-presets/` | The Lightroom presets you imported, as the files they were, one folder per group. The preset library stays on this computer. The applied look travels with the photo’s edits. |
+| `lens-choices.json` | Only if you used **Choose lens…** with **Use for every photo taken with this camera and lens**: the camera, the lens name in the photo and the lens you chose |
 | `import_ledger.json` | What was imported from cards before, so the same card can be imported again safely |
 | `ssh/` | The app's own SSH key (`id_ed25519`, without passphrase), its public key and `known_hosts` (see below) |
 | `secrets.json` | Only on Linux or macOS, if no system keyring is used (see [Credentials](#credentials)) |

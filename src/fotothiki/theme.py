@@ -75,6 +75,8 @@ FONT_EDIT_PX = 12
 EDIT_SECTION_GAP = 14     # between the parts of the Edit panel's sections
 EDIT_BODY_GAP = 8         # between the rows inside a section
 EDIT_SCROLL_RIGHT = 6     # what the Edit panel's scroll bar takes from the right margin
+WB_TEMP_TRACK = ("#5b8bd6", "#8a8a8a", "#e0b04a")  # the Temperature slider's line: cooler, as shot, warmer
+WB_TINT_TRACK = ("#5fae62", "#8a8a8a", "#c565b4")  # the Tint slider's line: green, as shot, magenta
 CHECK_PX = 15             # a checkbox square
 CHECK_GAP = 8             # between a checkbox square and its text
 CHECK_RADIUS = 3
@@ -126,6 +128,15 @@ SPOT_ARROW = 9.0          # length of the arrow head from source to spot
 SPOT_ARROW_HALF = 4.5     # half its width
 SPOT_ARROW_GAP = 3.0      # between an outline and the arrow's ends
 SPOT_PAINT_ALPHA = 90     # the stroke while it is being painted
+
+# Pick a neutral (the circle that follows the pointer over the photo)
+PICK_LINE = "#ffffff"
+PICK_RADIUS = 46
+PICK_LINE_W = 2.0
+PICK_ZOOM = 4.0           # how much larger the circle shows the photo than the view does
+PICK_SQUARE = 10          # the square around the pixels that are measured is never smaller than this
+PICK_SQUARE_MAX = 40
+PICK_BAR_GAP = 12         # the bar with Cancel, from the bottom of the photo area
 
 # Crop panel
 CROP_PAD_TOP = 20         # above the header and below the last control
@@ -442,3 +453,8 @@ PRESET_APPLY_LIST_H = 380
 PRESET_PICTURE_PX = 220        # the Before / After pictures in the Apply dialog (long side of the box)
 PRESET_RENDER_PX = 520         # the long side they are rendered at (twice, for sharpness on HiDPI)
 PRESET_DIALOG_W = 480          # Import progress / result, Export and the confirmation
+
+# Choose lens
+LENS_DIALOG_W = 562
+LENS_ROW_H = 33
+LENS_LIST_H = 231              # seven lenses; the rest scroll

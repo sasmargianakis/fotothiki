@@ -1,5 +1,37 @@
 # Changelog
 
+## 2.6.0 (2026-12-31)
+
+White balance, sharpening and lens profiles. Update every device before you use them: 2.5.1 and older do not know these
+edits, and drop or shorten them when they save such a photo.
+
+- **White balance** on the Edit panel, for RAW and JPEG: **Temperature** and **Tint** sliders, **As shot** to put both
+  back, and **Pick a neutral**, which sets them from a click on something that should be grey or white. A preset that
+  shifts the white balance moves the same sliders. **Copy edit settings** and **Paste** carry it.
+  The sliders go from -300 to +300, enough for warm lamps. 2.5.1 and older read a value beyond 100 as 100, so update
+  every device before you use one.
+  [#34](https://github.com/sasmargianakis/fotothiki/issues/34)
+- **Android and web app:** the two sliders and **As shot** in the photo editor, under the Light sliders.
+- **Remove preset** keeps a white balance you set yourself.
+- **Reset** on the Edit panel can now also be pressed when only a preset's colours are left to take off.
+- **Sharpening** on the Effects panel, for RAW and JPEG: **Sharpen**, and **Protect smooth areas**, which keeps skies,
+  skin and noise from getting grainy. They sit with Denoise in the section **Detail**, which was called Noise reduction.
+  **Copy edit settings** and **Paste** carry both. The phone and the web app show a sharpened photo, without sliders for
+  it. 2.5.1 and older ignore the sharpening and drop it when they save the photo, so update every device before you use it.
+  [#35](https://github.com/sasmargianakis/fotothiki/issues/35)
+- **Use lens profile** in the section **Lens correction**, for Sony RAW files (`.ARW`): straightens lines, makes colour
+  fringes weaker and brightens dark corners with the numbers the camera stored in the file, each with its own tick. It is off
+  until you tick it. **Copy edit settings** and **Paste** carry the ticks; each photo uses its own numbers. The phone and
+  the web app show the corrected photo, without a tick for it. 2.5.1 and older ignore the profile and drop it when
+  they save the photo, so update every device before you use it.
+  [#36](https://github.com/sasmargianakis/fotothiki/issues/36)
+- **Lens profiles for more cameras:** when a RAW photo has no profile of its own, **Use lens profile** uses the measurements
+  of the [Lensfun](https://lensfun.github.io/) database for supported lenses (Canon, Nikon, Fujifilm, Sony, Sigma, Tamron and
+  others). The app never guesses: when more than one lens fits or none does, **Choose lens…** lets you pick it, and can
+  remember it for that camera and lens. A part that nobody measured says so. The database comes with the app, nothing is
+  downloaded. Lens data by the Lensfun contributors, CC BY-SA 3.0.
+  [#37](https://github.com/sasmargianakis/fotothiki/issues/37)
+
 ## 2.5.1 (2026-12-30)
 
 A maintenance release: newer libraries, no new features. Settings, libraries and edits stay as they are.

@@ -52,7 +52,7 @@ Choose **Tags** and open a tag to see its photos. To change one photo's tags, op
 
 ## Light and Crop
 
-Open a photo and choose **Edit**. Under **Light**, adjust **Exposure**, **Contrast**, **Highlights**, **Shadows**, **Whites** and **Blacks**. **Auto** proposes light adjustments; **Reset Light** clears them. **Before** and **After** let you compare the result.
+Open a photo and choose **Edit**. Under **Light**, adjust **Exposure**, **Contrast**, **Highlights**, **Shadows**, **Whites** and **Blacks**. **Auto** proposes light adjustments; **Reset Light** clears them. Under **White balance**, **Temperature** and **Tint** shift the colours, and **As shot** puts both back to 0. **Before** and **After** let you compare the result.
 
 For **Crop**, use **Straighten**, the 90° rotation buttons and **Crop shape**. Choose what dragging should do in **Drag preview to**: move the crop, resize a corner, or adjust its width or height. Then drag on the preview. **Reset crop** restores the original crop.
 

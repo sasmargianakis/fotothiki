@@ -7,8 +7,13 @@ shuts down. Nothing here modifies a photo.
 The settings have these parts: the six tone sliders, the Effects sliders, the lens correction (a
 checkbox, an amount and a trim box on the Edit panel), the crop (crop rectangle, straighten angle,
 quarter turns, flip) and the spots (things removed with Remove, Heal or Clone). The Edit panel's Reset
-puts the tone and the lens correction back. Copy and paste carry the tone, the effects and the lens
-correction (it belongs to the camera), because a crop or a spot made for one photo rarely suits another.
+puts the tone, the white balance and the lens correction back. Copy and paste carry the tone, the effects and the lens
+correction (it belongs to the camera), because a crop or a spot made for one photo rarely suits another. Of a lens
+profile they carry the ticks only: each photo gets the numbers in its own file.
+
+White balance
+    ``grade.temp`` and ``grade.tint``, the same two values a preset may set. "Pick a neutral" (``picking``)
+    is switched on by the Edit panel; the photo view then hands over the pixels under the click.
 
 Lens correction
     The corrected picture (``core.lens``) stands in for the decoded photo, so the spots, the tone and the
@@ -34,15 +39,18 @@ from PySide6.QtCore import QObject, QTimer, Signal
 import numpy as np
 
 from .core import crop as cropmod
-from .core import develop, lens as lensmod, lrpresets, retouch, sidecar, straighten
+from .core import develop, grade as grademod, lens as lensmod, lensfun, lensprofile, lrpresets, retouch
+from .core import sidecar, straighten
 from .core.crop import CropSettings
 from .core.decode import Source
 from .core.develop import EditSettings
 from .core.lens import LensSettings
+from .core.lensprofile import LensProfile
 from .core.retouch import Spot
 
 SAVE_DELAY_MS = 400
 READ_ONLY_MESSAGE = "Can't save edits in this folder (read-only)"
+CHOICE_MESSAGE = "Can't remember this lens: the settings folder can't be written"
 UNREADABLE_MESSAGE = "Can't save edits: this photo's saved settings can't be read, so they are left as they are"
 _MEASURE_PX = 1800  # Auto and Auto straighten look at a picture decimated to about this long side
 
@@ -56,6 +64,8 @@ class EditSession(QObject):
     cropLockChanged = Signal(bool)    # whether dragging the crop frame keeps its shape
     straightenMeasured = Signal(object)  # straighten.Measurement: Auto in the Crop panel was pressed
     retouchChanged = Signal()         # the brush or the selected spot changed (spots: settingsChanged)
+    pickingChanged = Signal(bool)     # Pick a neutral was switched on or off
+    pickRefused = Signal(str)         # the clicked spot cannot be measured: a message; picking goes on
     previewChanged = Signal()         # a preview was set or taken back (see ``set_preview``)
 
     def __init__(self, parent: QObject | None = None, persist: bool = True):
@@ -68,8 +78,12 @@ class EditSession(QObject):
         self._preview: EditSettings | None = None  # shown on the photo for a moment, never saved
         self._source: Source | None = None
         self._corrected: tuple | None = None  # (source, lens, focal35, corrected Source): see corrected_source()
+        self._own_profile: tuple = ()  # (the photo's LensProfile or None,) once looked for
+        self._shot: lensfun.Shot | None = None
+        self._match: lensfun.Match | None = None  # what Lensfun says of the photo, once asked (``find_lens``)
         self._clipboard: EditSettings | None = None
         self._free_locked = False  # the lock is on while the shape is Free (not saved)
+        self._picking = False
         self._brush_tool = retouch.HEAL
         self._brush_size = retouch.DEFAULT_SIZE
         self._brush_feather = round(retouch.DEFAULT_FEATHER * 100)
@@ -120,9 +134,12 @@ class EditSession(QObject):
             return
         self.flush()
         self._drop_preview()
+        self.set_picking(False)
         self._photo = path
         self._source = None
         self._corrected = None
+        self._own_profile = ()
+        self._shot = self._match = None
         locked_before = self.crop_locked
         self._free_locked = False
         self._selected_spot = None
@@ -149,6 +166,9 @@ class EditSession(QObject):
             return
         self._source = source
         self._corrected = None
+        if self._own_profile == (None,):
+            self._own_profile = ()  # the original may have been brought from the storage meanwhile
+            self._shot = self._match = None
         self.sourceChanged.emit()
 
     @property
@@ -186,13 +206,100 @@ class EditSession(QObject):
         self.set_settings(replace(self._settings, **fields))
 
     def reset(self) -> None:
-        """Put the six Light sliders and the lens correction back (both are on the Edit panel), and take a preset's
-        colour grade and name off; the effects, the crop and the spots stay."""
+        """Put the six Light sliders, the white balance and the lens correction back (they are on the Edit panel),
+        and take a preset's colour grade and name off; the effects, the crop and the spots stay."""
         self.set_settings(lrpresets.without_preset(self._settings.with_tone(EditSettings()).with_lens(EditSettings())))
+
+    # ---- white balance ------------------------------------------------------------
+    def set_white_balance(self, **shift: int) -> None:
+        """Set ``temp`` and / or ``tint`` (up to ``grade.WB_LIMIT`` either way); the rest of the colour grade stays."""
+        if not shift.keys() <= {"temp", "tint"}:
+            raise TypeError(f"not a white balance setting: {sorted(shift)}")
+        self.update(grade=replace(self._settings.grade, **shift))
+
+    @property
+    def picking(self) -> bool:
+        """True while the next click on the photo picks a neutral."""
+        return self._picking
+
+    def set_picking(self, on: bool) -> None:
+        on = bool(on) and self._source is not None
+        if on != self._picking:
+            self._picking = on
+            self.pickingChanged.emit(on)
+
+    def pick_neutral(self, linear: np.ndarray) -> bool:
+        """Set the white balance that makes these linear pixels grey, and end picking. A spot that cannot be
+        measured changes nothing: ``pickRefused`` says why and picking goes on."""
+        try:
+            temp, tint = grademod.neutral_shift(linear)
+        except grademod.UnusableSpot as exc:
+            self.pickRefused.emit(str(exc))
+            return False
+        self.set_white_balance(temp=temp, tint=tint)
+        self.set_picking(False)
+        return True
 
     def set_lens(self, lens: LensSettings) -> None:
         """Set the lens correction (undo, saving and the signals work as for the sliders)."""
         self.update(lens=lens)
+
+    @property
+    def lens_profile(self) -> LensProfile | None:
+        """The current photo's lens profile: the one in use, else what its file holds, else what ``find_lens`` or
+        ``choose_lens`` found; None without one."""
+        if self._settings.lens.profile is not None:
+            return self._settings.lens.profile
+        if not self._own_profile:
+            self._own_profile = (lensprofile.read(self._photo),)
+        return self._own_profile[0]
+
+    def find_lens(self) -> lensfun.Match | None:
+        """What Lensfun says of the current photo's lens; None when it is not asked: the photo's own file has a profile,
+        or it is no RAW photo, or only its preview is here. The first call opens the index, so ask only when
+        the answer is shown or used."""
+        profile = self.lens_profile
+        if profile is not None and profile.source != lensprofile.LENSFUN:
+            return None
+        if self._match is None:
+            self._shot = lensfun.shot_of(self._photo)
+            if self._shot is None:
+                return None
+            self._match = lensfun.find(self._shot)
+        if profile is None:
+            self._own_profile = (self._match.profile,)
+        return self._match
+
+    @property
+    def shot(self) -> lensfun.Shot | None:
+        """How the photo ``find_lens`` answered for was taken."""
+        return self._shot
+
+    def choose_lens(self, lens: lensfun.Lens, profile: LensProfile, remember: bool) -> None:
+        """Take ``lens`` for the current photo, and with ``remember`` for every photo with this camera and lens. It
+        changes the picture only when Use lens profile is on already."""
+        if self._shot is None:
+            return
+        if remember:
+            try:
+                lensfun.remember(self._shot, lens)
+            except OSError:
+                self.saveFailed.emit(CHOICE_MESSAGE)
+        self._match = lensfun.Match(lensfun.FOUND, lens, profile, (lens,), True)
+        self._own_profile = (profile,)
+        if self._settings.lens.profile is not None:
+            self.set_lens(self._settings.lens.with_profile(profile))
+        else:
+            self.settingsChanged.emit(self._settings)  # nothing changed but what the tick would use
+
+    def set_lens_profile(self, on: bool) -> None:
+        """Switch Use lens profile on (nothing happens for a photo without one) or off."""
+        if on:
+            self.find_lens()
+        profile = self.lens_profile
+        self._own_profile = (profile,)  # kept, so it can come back where the file itself is not at hand
+        if profile is not None:
+            self.set_lens(self._settings.lens.with_profile(profile if on else None))
 
     def reset_effects(self) -> None:
         """Put the Effects sliders back to 0; everything else stays."""
@@ -481,8 +588,9 @@ class EditSession(QObject):
             return
         mine, base = self._settings, self._base
         if self._dirty:
-            merged = replace(disk, **{f.name: getattr(mine, f.name) for f in fields(EditSettings)
-                                      if getattr(mine, f.name) != getattr(base, f.name)})
+            merged = _changes_onto(disk, mine, base)
+            # the white balance is set apart from the rest of the grade, so neither takes the other with it
+            merged = replace(merged, grade=_changes_onto(disk.grade, mine.grade, base.grade))
         else:
             merged = disk
         self._base = disk
@@ -547,11 +655,21 @@ class EditSession(QObject):
         if self._clipboard is None:
             return
         for path in map(Path, paths):
+            settings, profile = self.settings_of(path), None
+            if self._clipboard.lens.profile is not None:
+                profile = settings.lens.profile or lensprofile.read(path) or lensfun.for_photo(path)
+            settings = settings.with_look(self._clipboard, profile)
             if path == self._photo:
-                self.set_settings(self._settings.with_look(self._clipboard))
+                self.set_settings(settings)
                 self.flush()
             else:
-                self._write(path, self._saved_settings(path).with_look(self._clipboard))
+                self._write(path, settings)
+
+
+def _changes_onto(disk, mine, base):
+    """``disk`` with every field in which ``mine`` differs from ``base``."""
+    return replace(disk, **{f.name: getattr(mine, f.name) for f in fields(mine)
+                            if getattr(mine, f.name) != getattr(base, f.name)})
 
 
 def _on_disk(photo: Path) -> EditSettings | None:

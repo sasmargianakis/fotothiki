@@ -6,7 +6,7 @@
 
     # the Effects panel: --effects needs --single; effect values go into --edits
     .venv/bin/python scripts/screenshot.py fx.png --folder DIR --single DSC03077.ARW --effects \\
-        --edits '{"texture": 30, "dehaze": 25, "vignette": -35, "grain": 20, "glow": 15, "denoise": 20}'
+        --edits '{"texture": 30, "dehaze": 25, "vignette": -35, "grain": 20, "glow": 15, "sharpen": 45, "denoise": 20}'
     # the Presets panel (the library comes from $FOTOTHIKI_CONFIG_DIR/develop-presets): --presets needs --single;
     # --preset NAME clicks that preset, --preset-search TEXT types in the search field, --preset-group NAME opens a
     # group, --preset-hover NAME rests the pointer on a preset (the photo shows it, nothing is saved)

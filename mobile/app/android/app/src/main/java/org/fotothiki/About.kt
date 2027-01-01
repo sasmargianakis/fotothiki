@@ -37,6 +37,8 @@ private val PARTS = listOf(
     Part("libffi", "MIT · github.com/libffi/libffi"),
     Part("LLVM libc++", "Apache 2.0 with LLVM Exceptions · libcxx.llvm.org", "Apache-2.0.txt"),
     Part("SQLite", "Public domain"),
+    Part("Lensfun (its lens formulas; profiles made on the computer use its database, CC BY-SA 3.0)",
+        "GNU Lesser General Public License 3", "LGPL-3.0.txt"),
     Part("Kotlin standard library", "Apache 2.0", "Apache-2.0.txt"),
 )
 

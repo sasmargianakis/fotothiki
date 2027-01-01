@@ -50,14 +50,13 @@ and WebP. See [which files open](docs/guide/edit.md#which-files-open) for the fu
 
 ![The optional web app in a browser: the photos of a folder](docs/images/web-app.jpg)
 
-## New in 2.5
+## New in 2.6
 
-2.5.1 brings newer libraries, most of all on Android. The features came with 2.5.0:
+- [White balance](docs/guide/edit.md#white-balance) for RAW and JPEG: Temperature, Tint, and Pick a neutral. Also on the phone and in the web app.
+- [Sharpening](docs/guide/edit.md#effects) that leaves skies, skin and noise alone.
+- [Lens profiles](docs/guide/edit.md#lens-correction) for RAW: the one stored in a Sony file, or one from the Lensfun database for many other cameras and lenses.
 
-- [Import Lightroom presets](docs/guide/presets.md) and apply a look to a selection or a folder.
-- [Merge a panorama](docs/guide/panorama.md), preview the crop and choose whether to keep the separate photos.
-- [Follow storage sync after the last file](docs/guide/storage-sync.md#what-happens-after-the-last-file) and see how the 4 GB cache works.
-- [Check local photos on Android](docs/guide/phone.md#phone-gallery) before freeing space and [download albums offline](docs/guide/phone.md#keep-photos-for-offline-use).
+Update every device before you use these three: 2.5.1 and older do not know them.
 
 [All changes](CHANGELOG.md) · [Installation and upgrades](docs/install.md) · [Illustrated user guide](docs/guide/README.md)
 
@@ -66,9 +65,10 @@ and WebP. See [which files open](docs/guide/edit.md#which-files-open) for the fu
 - **Browse:** map any local folder, walk its subfolders in a tree, mark favourite folders, search by file name,
   sort, and choose a thumbnail size. Right-click a folder and choose *Refresh* to pick up changes made
   outside the app.
-- **Edit:** Exposure, Contrast, Highlights, Shadows, Whites and Blacks, or *Auto*. An Effects panel adds
-  Texture, Dehaze, Vignette, Grain, Glow and Denoise. A lens correction straightens the curved lines of
-  fisheye action-camera photos. Edits are saved automatically beside the photos (see
+- **Edit:** Exposure, Contrast, Highlights, Shadows, Whites and Blacks, or *Auto*, and white balance. An Effects panel adds
+  Texture, Dehaze, Vignette, Grain, Glow, Sharpen and Denoise. A lens correction straightens the curved lines of
+  fisheye action-camera photos, or uses a lens profile: the one stored in a Sony RAW file, or one from the
+  [Lensfun](https://lensfun.github.io/) database for the other cameras and lenses in it. Edits are saved automatically beside the photos (see
   [where your data lives](#where-your-data-lives)).
 - Use **[Presets](docs/guide/presets.md)** to import Lightroom develop presets, preview a look and
   apply it to a photo, a selection or a folder. Export a pack to use it on another computer.
@@ -270,3 +270,5 @@ Fotothiki is free software under the GNU General Public License, version 3 or (a
 version. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 The licences of the libraries, models and fonts the app uses or ships are listed in
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md); their texts are in [licenses/](licenses/).
+The lens profiles come from the [Lensfun](https://lensfun.github.io/) database, by the Lensfun contributors, under
+[CC BY-SA 3.0](licenses/CC-BY-SA-3.0.txt).

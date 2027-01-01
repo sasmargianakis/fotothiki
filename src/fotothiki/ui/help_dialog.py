@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import APP_NAME, COPYRIGHT, COPYRIGHT_URL, LICENSE_ID, __version__, theme
+from .. import APP_NAME, COPYRIGHT, COPYRIGHT_URL, LENSFUN_URL, LICENSE_ID, __version__, theme
 from .icons import icon
 
 OR, PLUS = "or", "+"
@@ -174,7 +174,10 @@ class HelpDialog(QDialog):
             f"font-weight: bold; font-size: {theme.FONT_PX + theme.HELP_TITLE_EXTRA_PX}px; color: {theme.TEXT};")
         owner = COPYRIGHT.replace(
             "Guru-host", f'<a href="{COPYRIGHT_URL}" style="color: {theme.TEXT_DIM};">Guru-host</a>')
-        self.version_label = QLabel(f"{APP_NAME} version {__version__} · {LICENSE_ID} · {owner}")
+        self.version_label = QLabel(f"{APP_NAME} version {__version__} · {LICENSE_ID} · {owner}<br>"
+                                    f'Lens profiles from the <a href="{LENSFUN_URL}" style="color: {theme.TEXT_DIM};">'
+                                    "Lensfun</a> database, CC BY-SA 3.0")
+        self.version_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.version_label.setTextFormat(Qt.TextFormat.RichText)
         self.version_label.setOpenExternalLinks(True)  # Guru-host opens in the browser
         self.version_label.setStyleSheet(f"color: {theme.TEXT_FAINT}; font-size: {theme.FONT_SMALL_PX}px;")

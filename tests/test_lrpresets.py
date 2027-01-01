@@ -100,6 +100,12 @@ def _zip(path: Path, files: dict) -> Path:
 
 
 # ---- reading ---------------------------------------------------------------------------------
+def test_a_presets_white_balance_shift_stays_within_lightrooms_range():
+    text = LRTEMPLATE.replace("IncrementalTemperature = 8", "IncrementalTemperature = 250, IncrementalTint = -250")
+    grade = lp.parse("Wide.lrtemplate", text.encode()).grade
+    assert (grade["temp"], grade["tint"]) == (100, -100)
+
+
 def test_lrtemplate_becomes_sliders_and_a_grade():
     preset = lp.parse("Warm film.lrtemplate", LRTEMPLATE.encode())
     assert preset.name == "Warm film"

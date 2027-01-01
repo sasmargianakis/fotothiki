@@ -52,6 +52,8 @@ were.
 
 ## When to stay with Lightroom
 
-Fotothiki has fewer editing tools. It has no masks, no sharpening slider, no white balance slider and no lens
-profiles, and there is no star rating. If you use those on most photos, stay, or look at the other programs in the
+Fotothiki has fewer editing tools. It has no masks and no star rating. Sharpening is two sliders, without a radius, and
+white balance is a shift, not a temperature in Kelvin. It has lens profiles for RAW only, and for fewer lenses: those
+stored in Sony RAW files and those in the Lensfun database. If you need more than that on most photos, stay, or look at
+the other programs in the
 [comparison](https://fotothiki.com/docs/compare/).

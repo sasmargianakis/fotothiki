@@ -10,7 +10,29 @@ from dataclasses import asdict, replace
 from pathlib import Path
 
 from fotothiki.core import crop, decode, develop, library, preview, thumbnails
+from fotothiki.core.grade import WB_LIMIT, Grade
 from phone_tags import document
+
+
+WHITE_BALANCE = ("temp", "tint")
+
+
+def merge_edits(edits, edited):
+    """Put the fields the phone edits into ``edits``. The rest stays, in the colour grade too: curves and
+    other fields a preset set on the desktop, and any a newer version added."""
+    for key in (*develop.TONE_FIELDS, "crop"):
+        edits[key] = edited[key]
+    shift = edited.get("grade")
+    shift = shift if isinstance(shift, dict) else {}
+    grade = edits.get("grade")
+    grade = dict(grade) if isinstance(grade, dict) else {}
+    for key in WHITE_BALANCE:
+        if key in grade or shift.get(key):
+            grade[key] = shift.get(key, 0)
+    if grade.keys() <= set(Grade().to_dict()) and Grade.from_dict(grade).is_default():
+        edits.pop("grade", None)  # as the desktop saves a photo without a grade
+    else:
+        edits["grade"] = grade
 
 
 class Drafts:
@@ -91,9 +113,7 @@ class Drafts:
             data = document(photo)
             edited = json.loads(settings)["edits"]
             # Merge only fields the phone actually edits. Keep the latest tags and faces.
-            merged = data.setdefault("edits", {})
-            for key in (*develop.TONE_FIELDS, "crop"):
-                merged[key] = edited[key]
+            merge_edits(data.setdefault("edits", {}), edited)
             payload = json.dumps(data, indent=2).encode()
             if len(payload) > records.MAX_INLINE or thumbnails.edits_code(payload) != code:
                 raise ValueError("Incompatible settings.")
@@ -136,9 +156,7 @@ class Drafts:
         chosen = editor.settings(state)
         edits = dict(data.get("edits", {}))
         # Keep unsupported fields from the desktop intact, including future settings.
-        stored = chosen.to_dict()
-        for key in (*develop.TONE_FIELDS, "crop"):
-            edits[key] = stored[key]
+        merge_edits(edits, chosen.to_dict())
         data["edits"] = edits
         payload = json.dumps(data, indent=2).encode()
         folder = Path(tempfile.mkdtemp(prefix="save-", dir=self.directory))
@@ -262,13 +280,18 @@ class Editor:
         self.size = source.full_size
 
     def initial(self):
-        return json.dumps(dict(light=self.light(self.current), crop=asdict(self.current.crop),
+        return json.dumps(dict(light=self.light(self.current), wb=self.white_balance(self.current), wb_limit=WB_LIMIT,
+                               crop=asdict(self.current.crop),
                                aspects={a.id: " ".join(filter(None, (a.group, a.label, a.text)))
                                         for a in crop.ASPECTS}, preview=self.raw_preview))
 
     @staticmethod
     def light(settings):
         return [getattr(settings, key) for key in develop.TONE_FIELDS]
+
+    @staticmethod
+    def white_balance(settings):
+        return [getattr(settings.grade, key) for key in WHITE_BALANCE]
 
     def auto(self):
         return json.dumps(self.light(develop.auto_settings(self.small.linear, self.small.scene_referred)))
@@ -297,8 +320,10 @@ class Editor:
     def settings(self, state):
         values = json.loads(state)
         tone = dict(zip(develop.TONE_FIELDS, values["light"], strict=True))
-        chosen = develop.EditSettings.from_dict(dict(tone, crop=values["crop"]))
-        return replace(self.current.with_tone(chosen), crop=chosen.crop)
+        shift = dict(zip(WHITE_BALANCE, values["wb"], strict=True))
+        chosen = develop.EditSettings.from_dict(dict(tone, crop=values["crop"], grade=shift))
+        grade = replace(self.current.grade, temp=chosen.grade.temp, tint=chosen.grade.tint)
+        return replace(self.current.with_tone(chosen), crop=chosen.crop, grade=grade)
 
     def image(self, chosen, edge):
         return thumbnails.render_edited(self.path, chosen, self.small if edge <= 1200 else self.source, px=edge)

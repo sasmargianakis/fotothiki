@@ -1,13 +1,16 @@
 import os
 import sys
 
+import numpy as np
 import pytest
 from PIL import Image
 
 from conftest import wait_until
 from fotothiki.core import sidecar
 from fotothiki.core.crop import CropSettings
+from fotothiki.core.decode import load_source
 from fotothiki.core.develop import EditSettings
+from fotothiki.core.grade import Grade
 from fotothiki.editing import EditSession
 
 
@@ -405,3 +408,71 @@ def test_a_settings_file_that_cannot_be_read_is_not_merged_from(qapp, tmp_path):
     sidecar.sidecar_path(a).write_text("{ damaged", encoding="utf-8")
     s.reload()
     assert s.settings == EditSettings(exposure=0.3)  # nothing taken from it
+
+
+# ---- white balance ----------------------------------------------------------------------------
+FILM = dict(curve=((0, 12), (255, 250)), sat=(0, 5, 0, 0, 0, -20, 0, 0), shadow_hue=40, shadow_sat=10)
+
+
+def test_white_balance_keeps_the_rest_of_the_grade_and_resets(qapp, tmp_path):
+    a, b, _ = photos(tmp_path)
+    preset = EditSettings(preset="Film", grade=Grade(temp=20, **FILM))
+    sidecar.save_edits(a, preset)
+    s = EditSession()
+    s.set_photo(a)
+    s.set_white_balance(tint=-7)
+    assert s.settings == EditSettings(preset="Film", grade=Grade(temp=20, tint=-7, **FILM))
+    s.set_white_balance(temp=500)
+    assert s.settings.grade.temp == 300  # clamped like a loaded file
+    s.flush()
+    assert sidecar.load_edits(a) == s.settings
+    s.copy()
+    s.paste([b])
+    assert sidecar.load_edits(b) == s.settings
+    s.set_white_balance(temp=0, tint=0)  # As shot
+    assert s.settings == EditSettings(preset="Film", grade=Grade(**FILM))
+    s.set_white_balance(temp=5)
+    s.reset()
+    s.flush()
+    assert s.settings == EditSettings() and not sidecar.sidecar_path(a).exists()
+    with pytest.raises(TypeError):
+        s.set_white_balance(gray=True)
+
+
+def test_auto_leaves_the_white_balance(qapp, tmp_path):
+    a, _, _ = photos(tmp_path)
+    s = EditSession(persist=False)
+    s.set_photo(a)
+    s.set_white_balance(temp=30, tint=4)
+    s.auto(load_source(a))
+    assert (s.settings.grade.temp, s.settings.grade.tint) == (30, 4) and not s.settings.tone_is_default()
+
+
+def test_picking_ends_with_a_pick_or_another_photo_and_goes_on_after_a_refusal(qapp, tmp_path):
+    a, b, _ = photos(tmp_path)
+    s = EditSession(persist=False)
+    s.set_picking(True)
+    assert not s.picking  # nothing to pick from
+    s.set_photo(a)
+    s.set_source(a, load_source(a))
+    seen, refused = [], []
+    s.pickingChanged.connect(seen.append)
+    s.pickRefused.connect(refused.append)
+    s.set_picking(True)
+    assert not s.pick_neutral(np.zeros((5, 5, 3), np.uint16))
+    assert s.picking and "dark" in refused[0] and s.settings == EditSettings()
+    assert s.pick_neutral(np.full((5, 5, 3), (9000, 9000, 12000), np.uint16))
+    assert not s.picking and s.settings.grade.temp > 0
+    s.set_picking(True)
+    s.set_photo(b)
+    assert seen == [True, False, True, False] and s.settings == EditSettings()
+
+
+def test_an_unsaved_white_balance_is_combined_with_a_grade_that_arrived(qapp, tmp_path):
+    a, _, _ = photos(tmp_path)
+    s = EditSession()
+    s.set_photo(a)
+    s.set_white_balance(temp=15)
+    sidecar.save_edits(a, EditSettings(preset="Film", grade=Grade(tint=3, **FILM)))
+    s.flush()
+    assert sidecar.load_edits(a) == EditSettings(preset="Film", grade=Grade(temp=15, tint=3, **FILM))

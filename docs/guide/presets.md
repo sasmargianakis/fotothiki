@@ -46,10 +46,12 @@ Click a preset. It gets a tick, and the top of the panel says which preset is on
 
 - A preset only changes what it sets. The photo keeps its crop, its removed spots and its lens correction,
   and any slider the preset does not mention.
-- You can go on from there: open **Edit** or **Effects** and move the sliders the preset set.
+- You can go on from there: open **Edit** or **Effects** and move the sliders the preset set. The rest of the
+  preset stays.
 - **Remove preset** takes the preset's colours off again. The Light and Effects sliders it moved stay where
-  they are; **Reset** on the Edit panel puts those back too.
-- Some presets ask for things Fotothiki does not have, such as sharpening, graduated filters or a lens
+  they are; **Reset** on the Edit panel puts those back too. A white balance you set yourself stays. If the
+  preset is no longer in your list, its own white balance shift stays too; **As shot** on the Edit panel clears it.
+- Some presets ask for things Fotothiki does not take from a preset, such as sharpening, graduated filters or a lens
   profile. A small note under the preset names them. The rest of the preset is applied.
 
 A preset can also apply tone curves, colour mixing, black and white, split toning and a white
@@ -64,8 +66,8 @@ applying a look to a whole folder.
 | Contrast, Highlights, Shadows, Vignette, Grain, luminance noise reduction | Scaled to fit Fotothiki's own sliders |
 | Clarity | Becomes Texture, at half the strength |
 | Tone curves, colour mixer (HSL), black and white mix, split toning | Applied with the preset; there are no sliders to change them |
-| White balance | Only a shift, warmer or cooler. A fixed temperature is left out, and the note says so |
-| Sharpening above the default, masks, gradients and brushes, camera calibration, lens corrections, Auto tone | Left out, and named in the note |
+| White balance | Only a shift, warmer or cooler. It moves the [Temperature and Tint](edit.md#white-balance) sliders. A fixed temperature is left out, and the note says so |
+| Sharpening above the default, masks, gradients and brushes, camera calibration, lens corrections, Auto tone | Left out, and named in the note. You can [sharpen](edit.md#effects) the photo and, for RAW, [use a lens profile](edit.md#lens-correction) yourself |
 | Camera profile or Look, the Texture slider, midtone and global colour grading | Left out without a note |
 
 A preset is a look, not your saved edits: Fotothiki does not read a Lightroom catalogue. See
